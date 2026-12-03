@@ -176,6 +176,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     quantize.add_argument("--dry-run", action="store_true")
     _add_backend_args(quantize)
+    quantize.add_argument(
+        "--strict-backend", dest="fallback_policy", action="store_const",
+        const="error", default="warn",
+        help="Fail if a backend operation would fall back to CPU.",
+    )
 
     inspect = subparsers.add_parser("inspect", help="Inspect formats and selectable weight groups.")
     inspect.add_argument("--input", required=True)

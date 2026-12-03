@@ -162,6 +162,12 @@ imported values.
 | `--backend` | string | `cpu` | Backend name exposed by the local PyTorch environment |
 | `--device` | string | backend default | Device identifier |
 
+Use `quantize --strict-backend` for device validation. Backend-managed operations
+then raise on accelerator execution failures. Quantization otherwise allows
+these operations to retry on CPU. Sequential calibration and parallel workers
+still require the requested devices to be available. Direct PyTorch calls
+require a device trace to verify kernel placement.
+
 The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other registered PyTorch device extensions may be used with their actual backend name. An unavailable accelerator can trigger CPU fallback in the non-calibrated execution path. Treat fallback as functional evidence, not target-device performance evidence.
 
 ### Quantize examples
