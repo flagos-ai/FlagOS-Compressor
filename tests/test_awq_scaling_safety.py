@@ -235,6 +235,56 @@ def test_check_rejects_unknown_activation_clamp():
         check.verify(block, samples, torch.device("cpu"))
 
 
+@pytest.mark.parametrize("change", ["route_count", "expert_identity", "many_calls"])
+def test_branch_structure_failure_records_routing_difference_without_large_dump(change):
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.experts = nn.ModuleList([nn.Linear(4, 4) for _ in range(20)])
+            self.rows = 1
+            self.first = 0
+            self.count = 1
+
+        def forward(self, x):
+            # Keep the public output fixed: branch structure is an independent
+            # safety check and must still reject changed routing.
+            for expert in self.experts[self.first:self.first + self.count]:
+                expert(x[:self.rows])
+            return torch.zeros_like(x)
+
+    from flagos_compressor.calibration.runner import _run_samples
+    block = RoutedBlock().eval()
+    samples = [((torch.ones(3, 4),), {})]
+    check = AWQScalingCheck(block, samples)
+    with check.capture_branches(block):
+        _run_samples(block, samples, torch.device("cpu"),
+                     before_forward=check.begin_sample, after_forward=check.observe)
+    if change == "route_count":
+        block.rows = 2
+    elif change == "expert_identity":
+        block.first = 1
+    else:
+        block.count = 20
+    with pytest.raises(RuntimeError, match="Linear branch call structure changed"):
+        check.verify(block, samples, torch.device("cpu"))
+    failure = check.report["failure"]
+    assert failure["reason"] == "linear_branch_structure_changed"
+    assert failure["sample_index"] == 0
+    assert check.report["state"] == "failed" and check.report["checked_samples"] == 0
+    if change == "route_count":
+        assert failure["reshaped_calls"] == 1
+        assert failure["differences"] == [{"output": "branch.experts.0[0]",
+                                           "expected_shape": [1, 4], "actual_shape": [2, 4]}]
+    elif change == "expert_identity":
+        assert failure["missing_calls"] == failure["unexpected_calls"] == 1
+        assert failure["differences"][0]["actual_shape"] is None
+        assert failure["differences"][1]["expected_shape"] is None
+    else:
+        assert failure["unexpected_calls"] == 19
+        assert len(failure["differences"]) == 16 and failure["omitted_differences"] == 3
+    assert all(not m._forward_hooks for m in block.modules())
+
+
 @pytest.mark.parametrize("family", ["Llama", "Gemma", "Qwen3"])
 def test_partial_attention_selection_keeps_unselected_kv_correct(tmp_path, family):
     import transformers

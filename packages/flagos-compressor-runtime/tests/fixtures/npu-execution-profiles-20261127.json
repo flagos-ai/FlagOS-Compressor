@@ -1,0 +1,120 @@
+{
+  "records": {
+    "qwen27-bf16": {
+      "sha256": "bc8c84f66b870b830a77423bd6ad6e81b5703f4abb253e345481545a2b10e4af",
+      "profile": {
+        "image_digest": "harbor.baai.ac.cn/plugin/vllm-plugin-fl-ascend:vllm0.32.0-a3-release-20261116-gems622f5bf-89bccfcc5fbe@sha256:399c559414e6c38a42f0876794b2366077377440de54722e901af5a79fc03e27",
+        "vllm_version": "0.32.0+empty",
+        "fl_wheel_sha256": "2d6f54d5fe08fb1c641f5615a478ab8ba7bf9e6d6b84dfe1cef594af340aa1b3",
+        "runtime_wheel_sha256": "0d04804e84aeffd6564c1726d04140845b48358ed9e809d33722d6003e18ee11",
+        "runtime_overrides": {
+          "PYTHONPATH": "/opt/flagtree:/usr/local/Ascend/ascend-toolkit/latest/python/site-packages:/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe",
+          "VLLM_FL_PLATFORM": "ascend",
+          "USE_FLAGTUNE": null,
+          "OMP_NUM_THREADS": "4",
+          "GEMS_VENDOR": null,
+          "USE_FLAGGEMS": null,
+          "VLLM_USE_V2_MODEL_RUNNER": "1",
+          "FLAGOS_COMPRESSOR_NPU_FAST_GDN": "0",
+          "FLAGOS_COMPRESSOR_NPU_GROUPED_MOE": null,
+          "FLAGOS_COMPRESSOR_NPU_GDN_INTERMEDIATE_DTYPE": null,
+          "VLLM_PLUGINS": "fl",
+          "quantization": null
+        }
+      }
+    },
+    "qwen27-gptq": {
+      "sha256": "b95b5d3be7ac137a0e21b7c047a7c1cc8f224cb4a66fddb53ef498f6a1334fe2",
+      "profile": {
+        "image_digest": "harbor.baai.ac.cn/plugin/vllm-plugin-fl-ascend:vllm0.32.0-a3-release-20261116-gems622f5bf-89bccfcc5fbe@sha256:399c559414e6c38a42f0876794b2366077377440de54722e901af5a79fc03e27",
+        "vllm_version": "0.32.0+empty",
+        "fl_wheel_sha256": "2d6f54d5fe08fb1c641f5615a478ab8ba7bf9e6d6b84dfe1cef594af340aa1b3",
+        "runtime_wheel_sha256": "0d04804e84aeffd6564c1726d04140845b48358ed9e809d33722d6003e18ee11",
+        "runtime_overrides": {
+          "PYTHONPATH": "/opt/flagtree:/usr/local/Ascend/ascend-toolkit/latest/python/site-packages:/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe",
+          "VLLM_FL_PLATFORM": "ascend",
+          "USE_FLAGTUNE": null,
+          "OMP_NUM_THREADS": "4",
+          "GEMS_VENDOR": null,
+          "USE_FLAGGEMS": null,
+          "VLLM_USE_V2_MODEL_RUNNER": "1",
+          "FLAGOS_COMPRESSOR_NPU_FAST_GDN": "0",
+          "FLAGOS_COMPRESSOR_NPU_GROUPED_MOE": null,
+          "FLAGOS_COMPRESSOR_NPU_GDN_INTERMEDIATE_DTYPE": null,
+          "VLLM_PLUGINS": "fl,flagos_compressor",
+          "quantization": "flagos_compressor_npu"
+        }
+      }
+    },
+    "qwen27-awq": {
+      "sha256": "5458ad8469d62270fd869e4f43400bbc675ad2d1d09a971d587b4e8ceab3d396",
+      "profile": {
+        "image_digest": "harbor.baai.ac.cn/plugin/vllm-plugin-fl-ascend:vllm0.32.0-a3-release-20261116-gems622f5bf-89bccfcc5fbe@sha256:399c559414e6c38a42f0876794b2366077377440de54722e901af5a79fc03e27",
+        "vllm_version": "0.32.0+empty",
+        "fl_wheel_sha256": "2d6f54d5fe08fb1c641f5615a478ab8ba7bf9e6d6b84dfe1cef594af340aa1b3",
+        "runtime_wheel_sha256": "d0c366f70e46e0c6b5ceb8ca57820760064675c68f86fba4dcd3ff4f2334a8e5",
+        "runtime_overrides": {
+          "PYTHONPATH": "/opt/flagtree:/usr/local/Ascend/ascend-toolkit/latest/python/site-packages:/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe",
+          "VLLM_FL_PLATFORM": "ascend",
+          "USE_FLAGTUNE": "0",
+          "OMP_NUM_THREADS": "4",
+          "GEMS_VENDOR": "ascend",
+          "USE_FLAGGEMS": "1",
+          "VLLM_USE_V2_MODEL_RUNNER": "1",
+          "FLAGOS_COMPRESSOR_NPU_FAST_GDN": "0",
+          "FLAGOS_COMPRESSOR_NPU_GROUPED_MOE": null,
+          "FLAGOS_COMPRESSOR_NPU_GDN_INTERMEDIATE_DTYPE": null,
+          "VLLM_PLUGINS": "fl,flagos_compressor",
+          "quantization": "flagos_compressor_npu"
+        }
+      }
+    },
+    "qwen27-w8": {
+      "sha256": "7dc54a3643303beded744aa43c8029646695dc370b171e7fb42a2d516d1f77de",
+      "profile": {
+        "image_digest": "harbor.baai.ac.cn/plugin/vllm-plugin-fl-ascend@sha256:399c559414e6c38a42f0876794b2366077377440de54722e901af5a79fc03e27",
+        "vllm_version": "0.32.0+empty",
+        "fl_wheel_sha256": "2d6f54d5fe08fb1c641f5615a478ab8ba7bf9e6d6b84dfe1cef594af340aa1b3",
+        "runtime_wheel_sha256": "d0c366f70e46e0c6b5ceb8ca57820760064675c68f86fba4dcd3ff4f2334a8e5",
+        "runtime_overrides": {
+          "PYTHONPATH": "/opt/flagtree:/usr/local/Ascend/ascend-toolkit/latest/python/site-packages:/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe",
+          "VLLM_FL_PLATFORM": "ascend",
+          "USE_FLAGTUNE": "0",
+          "OMP_NUM_THREADS": "4",
+          "GEMS_VENDOR": "ascend",
+          "USE_FLAGGEMS": "1",
+          "VLLM_USE_V2_MODEL_RUNNER": "1",
+          "FLAGOS_COMPRESSOR_NPU_FAST_GDN": "0",
+          "FLAGOS_COMPRESSOR_NPU_GROUPED_MOE": null,
+          "FLAGOS_COMPRESSOR_NPU_GDN_INTERMEDIATE_DTYPE": null,
+          "VLLM_PLUGINS": "fl,flagos_compressor",
+          "quantization": "flagos_compressor_npu"
+        }
+      }
+    },
+    "qwen35-bf16": {
+      "sha256": "5ac82800858082532b0d99fa076a4488b55739327e086e1858fd2acedcf6dd03",
+      "profile": {
+        "image_digest": "harbor.baai.ac.cn/plugin/vllm-plugin-fl-ascend:vllm0.32.0-a3-release-20261116-gems622f5bf-89bccfcc5fbe@sha256:399c559414e6c38a42f0876794b2366077377440de54722e901af5a79fc03e27",
+        "vllm_version": "0.32.0+empty",
+        "fl_wheel_sha256": "2d6f54d5fe08fb1c641f5615a478ab8ba7bf9e6d6b84dfe1cef594af340aa1b3",
+        "runtime_wheel_sha256": "d0c366f70e46e0c6b5ceb8ca57820760064675c68f86fba4dcd3ff4f2334a8e5",
+        "runtime_overrides": {
+          "PYTHONPATH": "/opt/flagtree:/usr/local/Ascend/ascend-toolkit/latest/python/site-packages:/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe",
+          "VLLM_FL_PLATFORM": "ascend",
+          "USE_FLAGTUNE": "0",
+          "OMP_NUM_THREADS": "4",
+          "GEMS_VENDOR": "ascend",
+          "USE_FLAGGEMS": "1",
+          "VLLM_USE_V2_MODEL_RUNNER": "1",
+          "FLAGOS_COMPRESSOR_NPU_FAST_GDN": "0",
+          "FLAGOS_COMPRESSOR_NPU_GROUPED_MOE": null,
+          "FLAGOS_COMPRESSOR_NPU_GDN_INTERMEDIATE_DTYPE": null,
+          "VLLM_PLUGINS": "fl",
+          "quantization": null
+        }
+      }
+    }
+  },
+  "fixture_note": "Captured execution-profile fields retained for comparison regression tests; host/path provenance is held in the separate validation archive."
+}

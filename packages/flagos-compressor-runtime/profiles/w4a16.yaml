@@ -1,0 +1,26 @@
+version: 2
+method: gptq
+format: gptq
+bits: 4
+activation_bits: 16
+strategy: group
+group_size: 128
+select:
+  - linear
+exclude:
+  - name: '(^|\.)in_proj_(a|b|ba)\.weight$'
+calibration:
+  samples: 256
+  sequence_length: 2048
+  seed: 42
+  unobserved_policy: error
+gptq:
+  symmetric: true
+  desc_act: false
+  true_sequential: true
+awq:
+  zero_point: false
+  scale_mode: power_of_two
+autoround:
+  iters: 200
+  batch_size: 8
