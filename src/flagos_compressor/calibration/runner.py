@@ -767,6 +767,7 @@ def quantize_layer_awq(
     mappings = infer_awq_mappings(layer, set(linears))
     discovery = AWQConsumerDiscovery(layer, mappings)
     scaling_check = AWQScalingCheck(layer, samples)
+    scaling_check.report["scale_mode"] = policy.awq.scale_mode
     if scaling_report is not None:
         scaling_report.update(scaling_check.report)
         scaling_check.report = scaling_report
@@ -840,6 +841,8 @@ def quantize_layer_awq(
                     duo_scaling=policy.awq.duo_scaling,
                     n_grid=policy.awq.n_grid,
                     max_chunk_memory=policy.awq.max_chunk_memory,
+                    scale_mode=policy.awq.scale_mode,
+                    previous=previous,
                     linear_schemes=[
                         (
                             settings[name].num_bits,
