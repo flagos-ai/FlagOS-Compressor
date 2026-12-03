@@ -90,6 +90,39 @@ def _mse_chunked(left: torch.Tensor, right: torch.Tensor, max_bytes: int) -> flo
     return loss / max(1, left.numel())
 
 
+def _zero_centered_norm(module: nn.Module) -> bool:
+    name = module.__class__.__name__.lower().replace("_", "")
+    return any(family in name for family in ("gemma", "minimaxm3", "qwen35", "qwen3next"))
+
+
+def _power_of_two_scales(scales: torch.Tensor, previous: nn.Module | None) -> torch.Tensor:
+    """Constrain the search to exponent shifts representable by the producer.
+
+    Power-of-two multiplication avoids additional mantissa rounding in BF16
+    Linear weights/activations. Zero-centered norms also store gamma-1; retain
+    a channel's original coordinates if that parameter cannot represent the
+    proposed scale exactly. This constraint is applied *inside* MSE search.
+    """
+    exponents = torch.round(torch.log2(scales)).to(torch.int32)
+    # Some accelerator pow kernels approximate even integral powers of two
+    # (e.g. 2**-1 becomes 0.4999999702). ldexp changes the binary exponent
+    # directly, preserving the exact shift required by this scale mode.
+    result = torch.ldexp(torch.ones_like(scales), exponents)
+    if previous is not None and not isinstance(previous, nn.Linear):
+        weight = previous.weight.detach()
+        dtype = torch.promote_types(weight.dtype, torch.float32)
+        center = 1 if _zero_centered_norm(previous) else 0
+        effective = weight.to(dtype) + center
+        divisor = result.to(device=weight.device, dtype=dtype)
+        stored = (effective / divisor - center).to(weight.dtype)
+        representable = (stored.to(dtype) + center) * divisor == effective
+        if getattr(previous, "bias", None) is not None:
+            bias = previous.bias.detach()
+            representable &= (bias.to(dtype) / divisor).to(bias.dtype).to(dtype) * divisor == bias.to(dtype)
+        result = torch.where(representable.to(result.device), result, 1.0)
+    return result
+
+
 @torch.no_grad()
 def search_awq_scale(
     module: nn.Module,
@@ -103,11 +136,15 @@ def search_awq_scale(
     n_grid: int = 20,
     max_chunk_memory: int = 1024 * 1024 * 1024,
     linear_schemes: list[tuple[int, int, bool]] | None = None,
+    scale_mode: str = "continuous",
+    previous: nn.Module | None = None,
 ) -> torch.Tensor:
     """Run AutoAWQ's output-MSE grid search for one scaling relationship."""
     linears = list(linears)
     if not linears:
         raise ValueError("AWQ scale search requires at least one Linear")
+    if scale_mode not in {"continuous", "power_of_two"}:
+        raise ValueError("Unknown AWQ scale search mode")
     schemes = (
         linear_schemes
         if linear_schemes is not None
@@ -158,6 +195,8 @@ def search_awq_scale(
             scales = input_mean.pow(ratio).clamp(min=1e-4)
         scales = scales / torch.sqrt(scales.max() * scales.min())
         scales[~torch.isfinite(scales)] = 1
+        if scale_mode == "power_of_two":
+            scales = _power_of_two_scales(scales, previous)
         scale_view = scales.to(device).view(1, -1)
 
         try:
@@ -267,15 +306,17 @@ def apply_awq_scale(
         # Some RMSNorm implementations store a zero-centered parameter and use
         # ``1 + weight`` in forward.  Equalizing the raw parameter would break
         # the algebraic identity; transform its effective weight instead.
-        class_name = previous.__class__.__name__.lower().replace("_", "")
-        zero_centered_families = (
-            "gemma",
-            "minimaxm3",
-            "qwen35",
-            "qwen3next",
-        )
-        if any(token in class_name for token in zero_centered_families):
-            previous.weight.add_(1).div_(scales).sub_(1)
+        if _zero_centered_norm(previous):
+            # Three in-place BF16 operations corrupt even an identity scale:
+            # (weight + 1) rounds away small zero-centered parameters. Round
+            # only once, when storing the final transformed parameter.
+            dtype = torch.promote_types(previous.weight.dtype, torch.float32)
+            previous.weight.copy_(
+                torch.where(
+                    scales == 1, previous.weight,
+                    (previous.weight.to(dtype) + 1) / scales.to(dtype) - 1,
+                )
+            )
         else:
             previous.weight.div_(scales)
         if getattr(previous, "bias", None) is not None:

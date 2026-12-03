@@ -330,6 +330,27 @@ class AWQScalingCheck:
             expected = dict(self.references[index])
             shapes, branches = self.branch_references.get(index, ({}, {}))
             if shapes != self.branch_shapes:
+                missing = sorted(shapes.keys() - self.branch_shapes.keys())
+                unexpected = sorted(self.branch_shapes.keys() - shapes.keys())
+                reshaped = sorted(name for name in shapes.keys() & self.branch_shapes.keys()
+                                  if shapes[name] != self.branch_shapes[name])
+                changed = sorted(missing + unexpected + reshaped)
+                # Preserve which routed experts changed without retaining all
+                # activations or dumping thousands of branch entries on error.
+                self.report["failure"] = {
+                    "sample_index": index,
+                    "reason": "linear_branch_structure_changed",
+                    "missing_calls": len(missing),
+                    "unexpected_calls": len(unexpected),
+                    "reshaped_calls": len(reshaped),
+                    "differences": [
+                        {"output": name,
+                         "expected_shape": list(shapes[name]) if name in shapes else None,
+                         "actual_shape": list(self.branch_shapes[name]) if name in self.branch_shapes else None}
+                        for name in changed[:16]
+                    ],
+                    "omitted_differences": max(0, len(changed) - 16),
+                }
                 raise RuntimeError(f"sample {index}: Linear branch call structure changed")
             # Only producers of transforms actually applied may change their
             # output coordinates. A skipped mapping must not hide a branch.
