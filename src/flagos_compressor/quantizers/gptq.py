@@ -62,6 +62,58 @@ def _fake_quantize(
     return scale * (codes - zero)
 
 
+def _blocked_cholesky(matrix: torch.Tensor, block_size: int = 256) -> torch.Tensor:
+    """Factor an SPD matrix with device-local diagonal solves and Schur updates.
+
+    CANN 9.0's monolithic Cholesky can overflow vector-core local memory at
+    Qwen3.6 Hessian widths (including 2048). Small diagonal factorizations
+    avoid that kernel limit without moving the Hessian to CPU or changing
+    GPTQ's damping, column order, or error-feedback algorithm.
+    """
+    work = matrix.clone()
+    factor = torch.zeros_like(work)
+    size = matrix.shape[-1]
+    for start in range(0, size, block_size):
+        end = min(start + block_size, size)
+        diagonal = torch.linalg.cholesky(work[start:end, start:end].contiguous())
+        factor[start:end, start:end] = diagonal
+        if end < size:
+            panel = torch.linalg.solve_triangular(
+                diagonal, work[end:, start:end].mT.contiguous(), upper=False
+            ).mT
+            factor[end:, start:end] = panel
+            work[end:, end:] -= panel @ panel.mT
+    return factor
+
+
+def _blocked_triangular_inverse(upper: torch.Tensor, block_size: int = 256) -> torch.Tensor:
+    """Invert an upper factor using small solves and device GEMMs.
+
+    For T = [[A, B], [0, D]], the upper-right inverse block is
+    -inverse(A) @ B @ inverse(D). Recursion avoids the very slow large-RHS
+    CANN triangular solve while retaining the same inverse factor.
+    """
+    result = torch.zeros_like(upper)
+
+    def invert(start: int, end: int) -> None:
+        size = end - start
+        if size <= block_size:
+            identity = torch.eye(size, dtype=upper.dtype, device=upper.device)
+            result[start:end, start:end] = torch.linalg.solve_triangular(
+                upper[start:end, start:end].contiguous(), identity, upper=True
+            )
+            return
+        middle = start + size // 2
+        invert(start, middle)
+        invert(middle, end)
+        result[start:middle, middle:end] = -(
+            result[start:middle, start:middle] @ upper[start:middle, middle:end]
+        ) @ result[middle:end, middle:end]
+
+    invert(0, upper.shape[-1])
+    return result
+
+
 def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
     """Return the upper factor U satisfying U.T @ U = inverse(hessian).
 
@@ -73,17 +125,25 @@ def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
     results need not be bitwise identical across devices or to the old method.
     """
     try:
-        factor = torch.linalg.cholesky(hessian.flip((-2, -1)))
+        reversed_hessian = hessian.flip((-2, -1))
+        factor = (
+            _blocked_cholesky(reversed_hessian)
+            if hessian.device.type == "npu" and hessian.shape[-1] > 256
+            else torch.linalg.cholesky(reversed_hessian)
+        )
     except torch.linalg.LinAlgError as exc:
         raise RuntimeError(
             "GPTQ Hessian is not positive definite; increase damp_percent or "
             "use more calibration samples"
         ) from exc
     upper = factor.flip((-2, -1))
-    identity = torch.eye(hessian.shape[-1], dtype=hessian.dtype, device=hessian.device)
     # Preserve unsupported-kernel and device errors instead of misdiagnosing
     # them as a non-positive Hessian. Singular solves may return NaN/Inf.
-    result = torch.linalg.solve_triangular(upper, identity, upper=True)
+    if hessian.device.type == "npu" and hessian.shape[-1] > 256:
+        result = _blocked_triangular_inverse(upper)
+    else:
+        identity = torch.eye(hessian.shape[-1], dtype=hessian.dtype, device=hessian.device)
+        result = torch.linalg.solve_triangular(upper, identity, upper=True)
     if not torch.isfinite(result).all():
         raise RuntimeError(
             "GPTQ Hessian factor contains NaN or infinity; increase damp_percent "
