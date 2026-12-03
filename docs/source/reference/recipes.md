@@ -154,7 +154,6 @@ awq:
   apply_clip: true
   n_grid: 20
   max_chunk_memory: 1073741824
-  scale_mode: continuous
 autoround:
   iters: 200
   lr: null
@@ -168,8 +167,6 @@ autoround:
 ```
 
 `official_config` imports an official AutoRound JSON configuration at lower priority. The bridge recognizes `scheme`, `bits`, `group_size`, `iters`, `nsamples`, `seqlen`, and both `enable_quantized_input` and the historical `enable_quanted_input` spelling. Explicit CLI values override recipe values. Recipe values override imported values. Built-in policy defaults fill remaining fields. The output retains AutoRound algorithm provenance even though its tensor ABI is GPTQ-compatible and identifies `flagos-compressor` as the provider. Ready-made recipes are available under `examples/recipes/`.
-
-`awq.scale_mode` accepts `continuous` (default) or `power_of_two`, also selected with `--awq-scale-mode`. The latter constrains each MSE-search candidate to exponent shifts. For norm-to-linear mappings, channels whose transformed norm parameters cannot be represented exactly in the stored dtype keep scale 1. This is useful for BF16 routing-sensitive models; it retains activation-aware search, clipping and the existing scaling safety checks. Accuracy must still be validated on the final quantized model.
 
 ## Unselected weights
 
