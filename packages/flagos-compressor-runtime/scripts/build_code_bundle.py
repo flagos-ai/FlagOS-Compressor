@@ -282,7 +282,7 @@ def build(repository, revision, output):
         frozen_inputs_sha256=frozen,
         qualification="code_bundle_only",
         release_pass=False,
-        qualification_source="packages/flagos-compressor-runtime/docs/validation.md and separately archived per-case assessment manifests",
+        qualification_source="Separately archived per-case assessment manifests, bound to source and artifact digests",
     )
     with (output / "bundle.json").open("x") as stream:
         json.dump(manifest, stream, indent=2, sort_keys=True)

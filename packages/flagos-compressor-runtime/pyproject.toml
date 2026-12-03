@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "flagos-compressor-runtime"
 version = "0.1.0"
 description = "Optional Ascend and NVIDIA runtime for FlagOS-Compressor GPTQ-ABI checkpoints"
-readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["torch", "safetensors"]
 

@@ -45,7 +45,7 @@
       414
     ],
     "previous_generation_runs": "8-token generated-answer probes are diagnostic only; do not combine their scores or timings with choice-logprob evaluation.",
-    "model_tokenization_evidence": "docs/validation-summary.json",
+    "model_tokenization_evidence": "the separate V2 validation archive",
     "deepseek_choice_token_ids": [
       334,
       406,
@@ -83,7 +83,7 @@
             "prepared_dataset_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
             "sample_blocks": 180,
             "input_tokens": 368640,
-            "evidence": "docs/validation-summary.json",
+            "evidence": "the separate V2 validation archive",
             "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
           },
           "awq_INT4": {
@@ -94,7 +94,7 @@
             "sample_blocks": 180,
             "input_tokens": 368640,
             "status": "strict AWQ domain retry prepared after terminal WikiText failure",
-            "evidence": "docs/validation-summary.json",
+            "evidence": "the separate V2 validation archive",
             "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
           },
           "gptq_INT4": {
@@ -106,7 +106,7 @@
             "prepared_dataset_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
             "sample_blocks": 180,
             "input_tokens": 368640,
-            "evidence": "docs/validation-summary.json",
+            "evidence": "the separate V2 validation archive",
             "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
           },
           "autoround_INT4": {
@@ -128,7 +128,7 @@
         "sample_blocks": 178,
         "input_tokens": 364544,
         "reason": "4096 WikiText records still missed layer 3 expert 58 gate/up. Three independent domains observed all 3100 selected modules in the first four BF16 layers. New strict full calibration is running; complete post-quantization expert coverage remains required.",
-        "evidence": "docs/validation-summary.json",
+        "evidence": "the separate V2 validation archive",
         "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
       }
     }
