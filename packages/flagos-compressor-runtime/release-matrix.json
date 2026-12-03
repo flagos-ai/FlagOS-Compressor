@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "scope_updated": "2026-12-03",
+  "scope_note": "10 quantization cases, each qualified separately on NPU and NVIDIA: 20 inference/accuracy combinations. This file defines production recipes; docs/validation-summary.json records accepted artifacts.",
+  "hardware": "Ascend 910C; NVIDIA H20 and H100",
+  "runtime": "vLLM 0.32.0 + unchanged official FL",
+  "activation": "BF16",
+  "group_size": 128,
+  "desc_act": false,
+  "symmetric": true,
+  "executor": {
+    "tensor_parallel_size": 2,
+    "expert_parallel": false,
+    "mode": "eager",
+    "max_model_len": 4096,
+    "max_num_seqs": 4,
+    "kv_cache_memory_bytes": 4294967296
+  },
+  "cases": [
+    {
+      "id": "qwen3.6-27b-gptq-w4",
+      "model": "Qwen3.6-27B",
+      "algorithm": "gptq",
+      "profile": "w4a16.yaml",
+      "bits": 4,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA"
+    },
+    {
+      "id": "qwen3.6-27b-awq-w4",
+      "model": "Qwen3.6-27B",
+      "algorithm": "awq",
+      "profile": "w4a16.yaml",
+      "bits": 4,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA"
+    },
+    {
+      "id": "qwen3.6-27b-autoround-w4",
+      "model": "Qwen3.6-27B",
+      "algorithm": "autoround",
+      "profile": "w4a16.yaml",
+      "bits": 4,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA"
+    },
+    {
+      "id": "qwen3.6-35b-a3b-gptq-w4",
+      "model": "Qwen3.6-35B-A3B",
+      "algorithm": "gptq",
+      "profile": "w4a16.yaml",
+      "bits": 4,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA",
+      "calibration_samples": 384,
+      "calibration_note": "The frozen domain corpus is checked by SHA256. Every selected module must have observed calibration inputs; an unobserved expert fails without RTN fallback. See docs/validation-summary.json for accepted artifact identities.",
+      "calibration_data_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+      "calibration_data_preparation": "scripts/extract_calibration_pools.py + scripts/prepare_route_calibration.py with Qwen3.6-35B-A3B tokenizer; profiles/deepseek-calibration-corpora.json"
+    },
+    {
+      "id": "qwen3.6-35b-a3b-awq-w4",
+      "model": "Qwen3.6-35B-A3B",
+      "algorithm": "awq",
+      "profile": "w4a16.yaml",
+      "bits": 4,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA",
+      "calibration_samples": 384,
+      "calibration_note": "The frozen domain corpus is checked by SHA256. Every selected module must have observed calibration inputs; an unobserved expert fails without RTN fallback. See docs/validation-summary.json for accepted artifact identities.",
+      "calibration_data_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+      "calibration_data_preparation": "scripts/extract_calibration_pools.py + scripts/prepare_route_calibration.py with Qwen3.6-35B-A3B tokenizer; profiles/deepseek-calibration-corpora.json"
+    },
+    {
+      "id": "qwen3.6-35b-a3b-autoround-w4",
+      "model": "Qwen3.6-35B-A3B",
+      "algorithm": "autoround",
+      "profile": "w4a16.yaml",
+      "bits": 4,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA",
+      "calibration_samples": 384,
+      "calibration_note": "The frozen domain corpus is checked by SHA256. Every selected module must have observed calibration inputs; an unobserved expert fails without RTN fallback. See docs/validation-summary.json for accepted artifact identities.",
+      "calibration_data_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+      "calibration_data_preparation": "scripts/extract_calibration_pools.py + scripts/prepare_route_calibration.py with Qwen3.6-35B-A3B tokenizer; profiles/deepseek-calibration-corpora.json"
+    },
+    {
+      "id": "qwen3.6-27b-gptq-w8",
+      "model": "Qwen3.6-27B",
+      "algorithm": "gptq",
+      "profile": "w4a16.yaml",
+      "bits": 8,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA"
+    },
+    {
+      "id": "qwen3.6-35b-a3b-gptq-w8",
+      "model": "Qwen3.6-35B-A3B",
+      "algorithm": "gptq",
+      "profile": "w4a16.yaml",
+      "bits": 8,
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA",
+      "calibration_samples": 384,
+      "calibration_note": "The frozen domain corpus is checked by SHA256. Every selected module must have observed calibration inputs; an unobserved expert fails without RTN fallback. See docs/validation-summary.json for accepted artifact identities.",
+      "calibration_data_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+      "calibration_data_preparation": "scripts/extract_calibration_pools.py + scripts/prepare_route_calibration.py with Qwen3.6-35B-A3B tokenizer; reuse pinned training sources in profiles/deepseek-calibration-corpora.json"
+    },
+    {
+      "id": "qwen3.6-35b-a3b-gptq-mixed",
+      "model": "Qwen3.6-35B-A3B",
+      "algorithm": "gptq",
+      "profile": "attention8-routed4-shared8.yaml",
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA",
+      "calibration_samples": 384,
+      "calibration_note": "The frozen domain corpus is checked by SHA256. Every selected module must have observed calibration inputs; an unobserved expert fails without RTN fallback. See docs/validation-summary.json for accepted artifact identities.",
+      "calibration_data_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+      "calibration_data_preparation": "scripts/extract_calibration_pools.py + scripts/prepare_route_calibration.py with Qwen3.6-35B-A3B tokenizer; reuse pinned training sources in profiles/deepseek-calibration-corpora.json"
+    },
+    {
+      "id": "deepseek-v4-flash-gptq-mixed",
+      "model": "DeepSeek-V4-Flash",
+      "algorithm": "gptq",
+      "profile": "deepseek-attention8-routed4-shared8.yaml",
+      "required_by": "V2 inference and accuracy validation on NPU and NVIDIA",
+      "known_stock_fl_constraints": [
+        "max_model_len <= min(128, sliding_window)",
+        "Attention output projection requires one group per TP rank",
+        "Full model baseline must be qualified before quantized deployment"
+      ],
+      "calibration_samples": 384,
+      "retained_grouped_projection": "HF DeepseekV4GroupedLinear.o_a_proj remains BF16; the current generic GPTQ input collector shares a Hessian across groups, so this profile does not treat it as an ordinary calibrated Linear.",
+      "executor": {
+        "tensor_parallel_size": 8
+      },
+      "external_runtime": {
+        "architecture": "CompressorDeepseekV4ForCausalLM",
+        "USE_FLAGGEMS": "0",
+        "max_model_len": 4096,
+        "cpu_offload": "NPU accepted profile: 24 GiB per rank, experts only, VLLM_WEIGHT_OFFLOADING_DISABLE_UVA=1 and FLAGOS_COMPRESSOR_NPU_OFFLOAD_SWAP=1",
+        "status": "Full fixed smoke and paired accuracy qualified; see docs/validation-summary.json",
+        "cuda_architecture": "CompressorDeepseekV4CUDAForCausalLM"
+      },
+      "calibration_note": "The frozen domain corpus is checked by SHA256. Every selected module must have observed calibration inputs; an unobserved expert fails without RTN fallback. See docs/validation-summary.json for accepted artifact identities.",
+      "calibration_data_preparation": "scripts/extract_calibration_pools.py + scripts/prepare_route_calibration.py; sources pinned in profiles/deepseek-calibration-corpora.json",
+      "calibration_data_sha256": "58895f7ca02e736d6091aaf1217a686ab84ff7b29b26cd1645db2d51b2855068"
+    }
+  ],
+  "platforms": [
+    "npu",
+    "cuda"
+  ]
+}
