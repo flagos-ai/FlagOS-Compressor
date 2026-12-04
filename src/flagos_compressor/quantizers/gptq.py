@@ -3,13 +3,15 @@
 The numerical flow intentionally follows AutoGPTQ's ``GPTQ.fasterquant``:
 running-normalized Hessian accumulation, optional descending activation order,
 static or dynamic groups, Cholesky-based error feedback, and ``g_idx`` recovery.
-The implementation is torch-only and does not depend on AutoGPTQ kernels.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 import math
+import os
 
 import torch
 
@@ -62,6 +64,122 @@ def _fake_quantize(
     return scale * (codes - zero)
 
 
+def _diagonal(work, factor, order, start, WIDTH: tl.constexpr):
+    lanes = tl.arange(0, WIDTH)
+    indices = start + lanes
+    offsets = indices[:, None] * order + indices[None, :]
+    valid = indices < order
+    tile = tl.load(work + offsets, valid[:, None] & valid[None, :], other=0.)
+    for column in range(WIDTH):
+        pivot_column = tl.sum(tl.where(lanes[None, :] == column, tile, 0.), 1)
+        pivot = tl.sum(tl.where(lanes == column, pivot_column, 0.), 0)
+        divisor = tl.sqrt(tl.where(start + column < order, pivot, 1.))
+        solved = tl.where(lanes >= column, pivot_column / divisor, 0.)
+        tl.store(factor + indices * order + start + column, solved,
+                 valid & (start + column < order))
+        tile -= solved[:, None] * solved[None, :]
+
+
+def _panel(work, factor, order, start, WIDTH: tl.constexpr):
+    lanes = tl.arange(0, WIDTH)
+    rows = start + (tl.program_id(0) + 1) * WIDTH + lanes
+    cols = start + lanes
+    offsets = rows[:, None] * order + cols[None, :]
+    tile = tl.load(work + offsets, rows[:, None] < order, other=0.)
+    for column in range(WIDTH):
+        current = tl.sum(tl.where(lanes[None, :] == column, tile, 0.), 1)
+        diagonal = tl.load(factor + cols * order + start + column)
+        pivot = tl.sum(tl.where(lanes == column, diagonal, 0.), 0)
+        solved = current / pivot
+        tl.store(factor + rows * order + start + column, solved, rows < order)
+        tile -= solved[:, None] * diagonal[None, :]
+
+
+def _update(work, factor, order, start, WIDTH: tl.constexpr):
+    row_block = tl.program_id(0)
+    col_block = tl.program_id(1)
+    if row_block >= col_block:
+        lanes = tl.arange(0, WIDTH)
+        rows = start + (row_block + 1) * WIDTH + lanes
+        cols = start + (col_block + 1) * WIDTH + lanes
+        panel_cols = start + lanes
+        left = tl.load(factor + rows[:, None] * order + panel_cols[None, :],
+                       rows[:, None] < order, other=0.)
+        right = tl.load(factor + cols[:, None] * order + panel_cols[None, :],
+                        cols[:, None] < order, other=0.)
+        offsets = rows[:, None] * order + cols[None, :]
+        valid = (rows[:, None] < order) & (cols[None, :] < order)
+        tile = tl.load(work + offsets, valid, other=0.)
+        tile -= tl.dot(left, tl.trans(right), input_precision="ieee")
+        tl.store(work + offsets, tile, valid)
+
+
+@lru_cache(maxsize=1)
+def _cholesky_kernels():
+    global tl
+    import triton
+    import triton.language as tl
+
+    panel = triton.autotune(
+        configs=[triton.Config({}, num_warps=4), triton.Config({}, num_warps=8)],
+        key=["order", "WIDTH"],
+    )(triton.jit(_panel))
+    return triton.jit(_diagonal), panel, triton.jit(_update)
+
+
+def triton_cholesky(matrix):
+    diagonal, panel, update = _cholesky_kernels()
+    if (matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]
+            or matrix.dtype != torch.float32 or not matrix.is_cuda):
+        raise ValueError("Expected a square FP32 matrix on a supported accelerator")
+    width = 32
+    order = matrix.size(0)
+    if order * order > 2**31 - 1:
+        raise ValueError("Matrix exceeds the 32-bit offset range")
+    with torch.cuda.device(matrix.device):
+        work = matrix.clone(memory_format=torch.contiguous_format)
+        factor = torch.zeros_like(work)
+        for start in range(0, order, width):
+            diagonal[(1,)](work, factor, order, start, width)
+            remaining = (order - start - 1) // width
+            if remaining > 0:
+                panel[(remaining,)](work, factor, order, start, width)
+                update[(remaining, remaining)](work, factor, order, start, width)
+        if not torch.isfinite(factor.diagonal()).all() or (factor.diagonal() <= 0).any():
+            raise torch.linalg.LinAlgError("Cholesky requires a positive-definite matrix")
+    return factor
+
+
+def cholesky_lower(matrix: torch.Tensor) -> torch.Tensor:
+    implementation = os.environ.get("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "auto")
+    if implementation not in {"auto", "default", "blocked", "triton"}:
+        raise ValueError(f"Unknown Cholesky implementation {implementation!r}")
+    if (
+        implementation != "default"
+        and matrix.is_cuda
+        and matrix.dtype == torch.float32
+        and torch.version.hip
+    ):
+        return triton_cholesky(matrix)
+    return torch.linalg.cholesky(matrix)
+
+
+@contextmanager
+def _hessian_fault_context(hessian: torch.Tensor, stage: str):
+    try:
+        yield
+    except RuntimeError as exc:
+        message = str(exc).casefold()
+        if "invalid address access" not in message and "kernel vmfault" not in message:
+            raise
+        implementation = os.environ.get("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "auto")
+        raise RuntimeError(
+            f"Device memory fault observed during GPTQ Hessian factorization ({stage}): "
+            f"device={hessian.device}, shape={tuple(hessian.shape)}, dtype={hessian.dtype}, "
+            f"implementation={implementation}: {exc}"
+        ) from exc
+
+
 def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
     """Return the upper factor U satisfying U.T @ U = inverse(hessian).
 
@@ -73,22 +191,23 @@ def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
     results need not be bitwise identical across devices or to the old method.
     """
     try:
-        factor = torch.linalg.cholesky(hessian.flip((-2, -1)))
+        with _hessian_fault_context(hessian, "Cholesky"):
+            factor = cholesky_lower(hessian.flip((-2, -1)))
     except torch.linalg.LinAlgError as exc:
         raise RuntimeError(
             "GPTQ Hessian is not positive definite; increase damp_percent or "
             "use more calibration samples"
         ) from exc
-    upper = factor.flip((-2, -1))
-    identity = torch.eye(hessian.shape[-1], dtype=hessian.dtype, device=hessian.device)
-    # Preserve unsupported-kernel and device errors instead of misdiagnosing
-    # them as a non-positive Hessian. Singular solves may return NaN/Inf.
-    result = torch.linalg.solve_triangular(upper, identity, upper=True)
-    if not torch.isfinite(result).all():
-        raise RuntimeError(
-            "GPTQ Hessian factor contains NaN or infinity; increase damp_percent "
-            "or use more calibration samples"
-        )
+    with _hessian_fault_context(hessian, "triangular solve"):
+        upper = factor.flip((-2, -1))
+        identity = torch.eye(hessian.shape[-1], dtype=hessian.dtype, device=hessian.device)
+        result = torch.linalg.solve_triangular(upper, identity, upper=True)
+    with _hessian_fault_context(hessian, "finite check"):
+        if not torch.isfinite(result).all():
+            raise RuntimeError(
+                "GPTQ Hessian factor contains NaN or infinity; increase damp_percent "
+                "or use more calibration samples"
+            )
     return result
 
 
