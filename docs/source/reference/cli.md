@@ -131,6 +131,13 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-apply-clip` / `--no-awq-apply-clip` | flag | true | Enable output-MSE clipping |
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
+| `--awq-scale-retry` | `none`, `power_of_two` | `none` | Retry finite scaling tolerance failures after rollback with power-of-two scales. |
+| `--awq-identity-fallback` | boolean flag | false | If the power-of-two retry exceeds tolerance, verify the original layer before clipping and packing. |
+| `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
+
+Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`,
+and `awq.mapping_scope`. The layer report records the chosen scale strategy and
+the sample and output that exceeded tolerance on each rejected attempt.
 
 AWQ currently requires group strategy, A16 activations, 4-bit weights, and zero points.
 

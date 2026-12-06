@@ -153,6 +153,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
     )
     quantize.add_argument("--awq-n-grid", type=int)
+    quantize.add_argument("--awq-scale-retry", choices=["none", "power_of_two"])
+    quantize.add_argument(
+        "--awq-identity-fallback",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+    )
+    quantize.add_argument("--awq-mapping-scope", choices=["all", "expert_local"])
     quantize.add_argument("--awq-max-chunk-memory", type=int)
     quantize.add_argument("--autoround-iters", type=int)
     quantize.add_argument(

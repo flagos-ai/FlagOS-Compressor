@@ -13,7 +13,7 @@ from torch import nn
 
 from flagos_compressor.calibration.awq_inputs import AWQCall, AWQReplay
 from flagos_compressor.calibration.awq_safety import (
-    AWQConsumerDiscovery, AWQScalingCheck, AWQScaleTransaction,
+    AWQConsumerDiscovery, AWQScalingCheck, AWQScaleTransaction, AWQScalingToleranceError,
 )
 from flagos_compressor.calibration.inputs import LayerKwargs, samples_with_layer_kwargs
 from flagos_compressor.calibration.mappings import (
@@ -567,9 +567,10 @@ def quantize_layer_awq(
     _validate_fused_moe_selection(layer_name, layer, set(linears))
     layer.to(device)
     modules = dict(layer.named_modules())
-    mappings = infer_awq_mappings(layer, set(linears))
+    mappings = infer_awq_mappings(layer, set(linears), mapping_scope=policy.awq.mapping_scope)
     discovery = AWQConsumerDiscovery(layer, mappings)
-    scaling_check = AWQScalingCheck(layer, samples)
+    check_routes = policy.awq.mapping_scope == "expert_local" or policy.awq.scale_retry != "none"
+    scaling_check = AWQScalingCheck(layer, samples, check_expert_routes=check_routes)
     if scaling_report is not None:
         scaling_report.update(scaling_check.report)
         scaling_check.report = scaling_report
@@ -609,6 +610,7 @@ def quantize_layer_awq(
             handle.remove()
     mappings, scaling_check.report["mappings"] = discovery.resolve()
     inputs = {name: torch.cat(values, dim=0) for name, values in features.items() if values}
+    features.clear()
     _require_routed_expert_coverage(
         layer,
         set(linears),
@@ -616,10 +618,19 @@ def quantize_layer_awq(
         "AWQ",
     )
 
-    try:
+    report = scaling_check.report
+    report["mapping_scope"] = policy.awq.mapping_scope
+    attempts = ["searched"]
+    if policy.awq.scale_retry == "power_of_two" and mappings:
+        attempts.append("power_of_two")
+        if policy.awq.identity_fallback:
+            attempts.append("identity")
+
+    def verify_scales(strategy):
+        scaled_inputs = inputs.copy()
         with AWQScaleTransaction(layer) as transaction:
-            for mapping in mappings:
-                if mapping.input_name not in inputs:
+            for mapping in ([] if strategy == "identity" else mappings):
+                if mapping.input_name not in scaled_inputs:
                     continue
                 previous = modules[mapping.previous_name]
                 search_linears = [linears[name] for name in mapping.quantized_names]
@@ -629,20 +640,38 @@ def quantize_layer_awq(
                 scales = search_awq_scale(
                     inspect_module,
                     search_linears,
-                    inputs[mapping.input_name],
+                    scaled_inputs[mapping.input_name],
                     group_size=int(policy.group_size or 128),
                     zero_point=policy.awq.zero_point,
                     duo_scaling=policy.awq.duo_scaling,
                     n_grid=policy.awq.n_grid,
                     max_chunk_memory=policy.awq.max_chunk_memory,
                 )
-                apply_awq_scale(previous, balance, scales)
+                if strategy == "power_of_two":
+                    scales = apply_awq_scale(previous, balance, scales, power_of_two=True)
+                else:
+                    apply_awq_scale(previous, balance, scales)
                 scaling_check.branch_exclusions.add(mapping.previous_name)
                 scaling_check.report["applied_mappings"] += 1
                 for name in mapping.linear_names:
-                    if name in inputs:
-                        inputs[name].div_(scales.view(1, -1))
+                    if name in scaled_inputs:
+                        if len(attempts) > 1:
+                            scaled_inputs[name] = scaled_inputs[name].clone()
+                        scaled_inputs[name].div_(scales.view(1, -1))
             scaling_check.verify(layer, samples, device)
+        return scaled_inputs
+
+    try:
+        for strategy in attempts:
+            scaling_check.branch_exclusions.clear()
+            report.update(applied_mappings=0, scale_strategy=strategy)
+            try:
+                inputs = verify_scales(strategy)
+                break
+            except AWQScalingToleranceError:
+                report.setdefault("rejected_scaling", []).append({"strategy": strategy, **report["failure"]})
+                if strategy == attempts[-1]:
+                    raise
     except Exception as exc:
         scaling_check.report.update(state="failed", error=str(exc), weights_restored=True)
         raise
