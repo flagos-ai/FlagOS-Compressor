@@ -8,6 +8,7 @@ from flagos_compressor.calibration.inputs import prepare_calibration_inputs
 from flagos_compressor.calibration.modeling import decoder_layers, load_transformers_model
 from flagos_compressor.calibration.runner import quantize_model_sequential
 from flagos_compressor.core.policy import AWQPolicy, AutoRoundPolicy, QuantizationPolicy
+from flagos_compressor.core.validation import validate_artifact
 from flagos_compressor.formats.native_quantized import save_native_quantized_model
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 
@@ -27,9 +28,9 @@ class _MixedDtypeLlama(LlamaForCausalLM):
 
 
 @pytest.mark.parametrize("sharded", [False, True])
-@pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
+@pytest.mark.parametrize("method,bits", [("gptq", 4), ("awq", 4), ("awq", 8), ("autoround", 4)])
 def test_native_fp32_survives_loading_calibration_and_export(
-    tmp_path, monkeypatch, sharded, method
+    tmp_path, monkeypatch, sharded, method, bits
 ):
     torch.manual_seed(17)
     config = LlamaConfig(
@@ -72,15 +73,19 @@ def test_native_fp32_survives_loading_calibration_and_export(
     quantized = quantize_model_sequential(
         layers, samples,
         QuantizationPolicy(
-            selections=("linear",), method=method, num_bits=4, group_size=8,
+            selections=("linear",), method=method, num_bits=bits, group_size=8,
             awq=AWQPolicy(n_grid=1), autoround=AutoRoundPolicy(iters=1, batch_size=1),
         ),
         device=torch.device("cpu"), layer_kwargs=layer_kwargs,
     )
     output = tmp_path / "output"
     save_native_quantized_model(
-        source, output, model, quantized, method=method, bits=4, group_size=8
+        source, output, model, quantized, method=method, bits=bits, group_size=8
     )
+    if method == "awq" and bits == 8:
+        config = json.loads((output / "quant_config.json").read_text())
+        assert config["bits"] == 8 and config["zero_point"] is True
+        assert validate_artifact(output)["valid"]
     checkpoint = HfSafetensorsCheckpoint(output)
     for name, original in originals.items():
         exported = checkpoint.load_tensor(name)
