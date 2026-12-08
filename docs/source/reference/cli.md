@@ -94,7 +94,7 @@ The method determines the default format and restricts compatible formats:
 | `awq` | `awq` |
 | `autoround` | `gptq` |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support weight-only A16 and require group strategy. Native AutoAWQ GEMM currently supports only 4-bit weights and requires zero points.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
 
 ### Calibration options
 
@@ -132,14 +132,14 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
 | `--awq-scale-retry` | `none`, `power_of_two` | `none` | Retry finite scaling tolerance failures after rollback with power-of-two scales. |
-| `--awq-identity-fallback` | boolean flag | false | If the power-of-two retry exceeds tolerance, verify the original layer before clipping and packing. |
+| `--awq-identity-fallback` | flag | false | If the power-of-two retry exceeds tolerance, verify the original layer before clipping and packing. |
 | `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
 
 Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`,
 and `awq.mapping_scope`. The layer report records the chosen scale strategy and
 the sample and output that exceeded tolerance on each rejected attempt.
 
-AWQ currently requires group strategy, A16 activations, 4-bit weights, and zero points.
+AWQ requires group quantization, A16 activations and zero points. Select W4A16 with `--bits 4` (default) or W8A16 with `--bits 8`.
 
 ### AutoRound options
 

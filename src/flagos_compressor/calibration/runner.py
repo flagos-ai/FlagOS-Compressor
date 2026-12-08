@@ -642,6 +642,7 @@ def quantize_layer_awq(
                     search_linears,
                     scaled_inputs[mapping.input_name],
                     group_size=int(policy.group_size or 128),
+                    bits=policy.num_bits,
                     zero_point=policy.awq.zero_point,
                     duo_scaling=policy.awq.duo_scaling,
                     n_grid=policy.awq.n_grid,
@@ -684,6 +685,7 @@ def quantize_layer_awq(
                 linear.weight,
                 inputs[name],
                 group_size=int(policy.group_size or 128),
+                bits=policy.num_bits,
                 zero_point=policy.awq.zero_point,
                 n_grid=policy.awq.n_grid,
             )
@@ -693,7 +695,7 @@ def quantize_layer_awq(
     for name, linear in linears.items():
         quantized = pseudo_quantize_awq(
             linear.weight,
-            bits=4,
+            bits=policy.num_bits,
             group_size=int(policy.group_size or 128),
             zero_point=policy.awq.zero_point,
         )
@@ -704,6 +706,7 @@ def quantize_layer_awq(
             quantized.weight,
             quantized.scales,
             quantized.zeros,
+            bits=policy.num_bits,
             group_size=int(policy.group_size or 128),
             # AutoAWQ's native GEMM ABI serializes scales as FP16 even when
             # the source model itself uses BF16.

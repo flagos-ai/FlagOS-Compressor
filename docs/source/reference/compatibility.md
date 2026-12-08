@@ -33,7 +33,7 @@ Fused Qwen3.5-style expert banks use the logical shape `[num_experts, out_featur
 | W8A16 channel | Channel strategy is INT8 only; ordinary Linear, attention, and shared experts are supported, routed experts require group strategy | Channel-wise INT8 weight support |
 | W8A8 | `bits=8`, `activation_bits=8`, `strategy=channel`, no group size | Dynamic per-token INT8 activation and weight support |
 | GPTQ | Calibrated A16 group quantization and GPTQ ABI | GPTQ loader and matching packed kernels |
-| AWQ | Calibrated A16, 4-bit, group quantization with zero points | AWQ GEMM loader and matching kernels |
+| AWQ | Calibrated W4A16 and W8A16, group quantization with zero points | W4 requires an AWQ GEMM loader. The FlagOS-Compressor W8 extension has been validated on Hygon with W8-capable vllm-plugin-FL, group size 128 and consecutive output-channel bytes. |
 | AutoRound | Calibrated A16 group quantization with symmetric weights and GPTQ ABI | GPTQ-compatible loader plus AutoRound provenance handling |
 
 Method and format are coupled: MSE uses `compressed-tensors`, GPTQ uses native `gptq`, AWQ uses native `awq`, and AutoRound uses the GPTQ ABI with AutoRound provenance.

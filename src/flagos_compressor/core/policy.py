@@ -328,8 +328,6 @@ class QuantizationPolicy:
             raise ValueError("activation_num_bits must be 8 or 16")
         if self.method in {"gptq", "awq", "autoround"} and self.activation_num_bits != 16:
             raise ValueError(f"{self.method.upper()} currently supports weight-only A16")
-        if self.method == "awq" and self.num_bits != 4:
-            raise ValueError("AutoAWQ GEMM currently supports only 4-bit weights")
         if self.method == "awq" and not self.awq.zero_point:
             raise ValueError("Native AutoAWQ GEMM requires awq.zero_point=true")
         if self.method == "autoround" and not self.gptq.symmetric:

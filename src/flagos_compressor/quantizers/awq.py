@@ -27,11 +27,11 @@ def pseudo_quantize_awq(
     group_size: int = 128,
     zero_point: bool = True,
 ) -> AWQTensorResult:
-    """Match AutoAWQ ``pseudo_quantize_tensor`` for a 2D weight."""
+    """AWQ group-wise asymmetric fake quantization for a 2D weight."""
     if weight.dim() != 2:
         raise ValueError("AWQ requires a 2D weight")
-    if bits != 4:
-        raise ValueError("AutoAWQ GEMM currently supports 4-bit weights")
+    if bits not in {4, 8}:
+        raise ValueError("AWQ supports 4-bit and 8-bit weights")
     original_shape = weight.shape
     if group_size <= 0:
         group_size = int(original_shape[-1])
@@ -98,6 +98,7 @@ def search_awq_scale(
     *,
     kwargs: dict[str, Any] | None = None,
     group_size: int = 128,
+    bits: int = 4,
     zero_point: bool = True,
     duo_scaling: bool = True,
     n_grid: int = 20,
@@ -152,7 +153,7 @@ def search_awq_scale(
                 linear.weight.copy_(
                     pseudo_quantize_awq(
                         scaled,
-                        bits=4,
+                        bits=bits,
                         group_size=group_size,
                         zero_point=zero_point,
                     ).weight
@@ -178,6 +179,7 @@ def search_awq_clip(
     inputs: torch.Tensor,
     *,
     group_size: int = 128,
+    bits: int = 4,
     zero_point: bool = True,
     n_grid: int = 20,
     max_shrink: float = 0.5,
@@ -208,7 +210,7 @@ def search_awq_clip(
             clipped = torch.clamp(current, -candidate_maximum, candidate_maximum)
             fake = pseudo_quantize_awq(
                 clipped.reshape(-1, group_size),
-                bits=4,
+                bits=bits,
                 group_size=group_size,
                 zero_point=zero_point,
             ).weight.reshape_as(clipped)

@@ -115,21 +115,21 @@ Native GPTQ and AutoRound remove the original `.weight` tensor and export the na
 
 ## Native AWQ GEMM storage
 
-Native AWQ GEMM uses:
+The packing factor is `32 / bits`.
 
 | Tensor | Shape or dtype |
 |--------|---------------|
-| `qweight` | `[in_features, out_features / 8]` |
-| `qzeros` | `[groups, out_features / 8]` |
+| `qweight` | `[in_features, out_features / pack_factor]` |
+| `qzeros` | `[groups, out_features / pack_factor]` |
 | `scales` | `[groups, out_features]`, normally float16 |
 
-The selected layer's `in_features` must be divisible by the group size, and `out_features` must be divisible by `8`. AWQ GEMM nibble order is:
+The selected layer's `in_features` must be divisible by the group size, and `out_features` must be divisible by `pack_factor`. The 4-bit AWQ GEMM nibble order is:
 
 ```text
 0, 2, 4, 6, 1, 3, 5, 7
 ```
 
-This is not simple consecutive nibble order. Native AWQ exports use `quant_config.json`. Native GPTQ and AutoRound exports use `quantize_config.json`.
+This is not simple consecutive nibble order. For 8-bit weights, four consecutive output channels are packed from low to high byte. Native AWQ exports use `quant_config.json`. Native GPTQ and AutoRound exports use `quantize_config.json`.
 
 ## Fused expert naming
 
