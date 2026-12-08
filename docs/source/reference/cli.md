@@ -137,6 +137,13 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-apply-clip` / `--no-awq-apply-clip` | flag | true | Enable output-MSE clipping |
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
+| `--awq-scale-retry` | `none`, `power_of_two` | `none` | Retry finite scaling tolerance failures after rollback with power-of-two scales. |
+| `--awq-identity-fallback` | boolean flag | false | If the power-of-two retry exceeds tolerance, verify the original layer before clipping and packing. |
+| `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
+
+Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`,
+and `awq.mapping_scope`. The layer report records the chosen scale strategy and
+the sample and output that exceeded tolerance on each rejected attempt.
 
 AWQ requires group strategy and A16 activations. Legacy GEMM exports require
 4-bit weights and zero points. Selector-local GPTQ-compatible exports support
@@ -170,6 +177,12 @@ imported values.
 |--------|------|---------|-------------|
 | `--backend` | string | `cpu` | Backend name exposed by the local PyTorch environment |
 | `--device` | string | backend default | Device identifier |
+
+Use `quantize --strict-backend` for device validation. Backend-managed operations
+then raise on accelerator execution failures. Quantization otherwise allows
+these operations to retry on CPU. Sequential calibration and parallel workers
+still require the requested devices to be available. Direct PyTorch calls
+require a device trace to verify kernel placement.
 
 The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other registered PyTorch device extensions may be used with their actual backend name. An unavailable accelerator can trigger CPU fallback in the non-calibrated execution path. Treat fallback as functional evidence, not target-device performance evidence.
 

@@ -49,7 +49,7 @@ def _run_calibrated(args, policy) -> None:
     from flagos_compressor.calibration.runner import quantize_model_sequential
     from flagos_compressor.formats.native_quantized import save_native_quantized_model
 
-    backend = build_backend(args.backend, args.device)
+    backend = build_backend(args.backend, args.device, fallback_policy=args.fallback_policy)
     if not backend.is_available():
         raise RuntimeError(
             f"{backend.name.upper()} calibration requested but the backend is unavailable"

@@ -70,6 +70,9 @@ class AWQPolicy:
     apply_clip: bool = True
     n_grid: int = 20
     max_chunk_memory: int = 1024 * 1024 * 1024
+    scale_retry: str = "none"
+    identity_fallback: bool = False
+    mapping_scope: str = "all"
 
     def __post_init__(self) -> None:
         normalized = self.version.lower()
@@ -78,6 +81,16 @@ class AWQPolicy:
             raise ValueError("Only AutoAWQ GEMM checkpoint format is currently supported")
         if self.n_grid <= 0 or self.max_chunk_memory <= 0:
             raise ValueError("awq.n_grid and max_chunk_memory must be positive")
+        if self.scale_retry not in {"none", "power_of_two"}:
+            raise ValueError("awq.scale_retry must be none or power_of_two")
+        if not isinstance(self.identity_fallback, bool):
+            raise ValueError("awq.identity_fallback must be a boolean")
+        if self.identity_fallback and self.scale_retry != "power_of_two":
+            raise ValueError(
+                "awq.identity_fallback requires awq.scale_retry=power_of_two"
+            )
+        if self.mapping_scope not in {"all", "expert_local"}:
+            raise ValueError("awq.mapping_scope must be all or expert_local")
 
 
 @dataclass(frozen=True)
