@@ -27,6 +27,7 @@ from flagos_compressor.calibration.modeling import (
     prepare_forward_kwargs,
 )
 from flagos_compressor.core.policy import QuantizationPolicy
+from flagos_compressor.core.dtypes import parse_w8a8_scale_dtype
 from flagos_compressor.inspect.tensor_classifier import classify_weight
 from flagos_compressor.packing.autoawq import AutoAWQPacked, pack_autoawq_gemm
 from flagos_compressor.packing.autogptq import AutoGPTQPacked, pack_autogptq
@@ -39,7 +40,7 @@ from flagos_compressor.quantizers.awq import (
     should_skip_awq_clip,
 )
 from flagos_compressor.quantizers.autoround import AutoRoundLinear, SignSGD
-from flagos_compressor.quantizers.gptq import GPTQQuantizer
+from flagos_compressor.quantizers.gptq import GPTQQuantizer, channel_int8_scales
 
 logger = logging.getLogger(__name__)
 
@@ -57,11 +58,19 @@ def _observe_gptq_batch(quantizer, inputs, coverage, name):
 
 
 @dataclass(frozen=True)
+class W8A8ChannelWeights:
+    """Signed INT8 weight [out, in] and per-channel scale [out, 1]."""
+
+    weight: torch.Tensor
+    weight_scale: torch.Tensor
+
+
+@dataclass(frozen=True)
 class NativeQuantizedLayer:
     """A quantized layer with independent algorithm and checkpoint packing."""
 
     algorithm: str
-    packed: AutoGPTQPacked | AutoAWQPacked
+    packed: AutoGPTQPacked | AutoAWQPacked | W8A8ChannelWeights
     packing: str | None = None
     fallback_from: str | None = None
     fallback_reason: str | None = None
@@ -219,6 +228,16 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
             zero_point=_awq_zero_point(policy),
         )
         packed, packing = _pack_awq_result(linear, result, policy)
+        rounded = result.weight
+    elif policy.method == "gptq" and policy.is_w8a8:
+        weight = linear.weight.float()
+        if not torch.isfinite(weight).all():
+            raise ValueError("RTN cannot quantize non-finite weights")
+        scales = channel_int8_scales(weight, parse_w8a8_scale_dtype(policy.scale_dtype))
+        codes = (weight / scales.float()).round().clamp(-128, 127).to(torch.int8)
+        rounded = codes.float() * scales.float()
+        packed = W8A8ChannelWeights(weight=codes.cpu(), weight_scale=scales.cpu())
+        packing = "compressed-tensors"
     else:
         result = quantize_rtn(
             linear.weight,
@@ -235,7 +254,8 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
             scale_dtype=linear.weight.dtype,
         )
         packing = "gptq"
-    linear.weight.copy_(result.weight)
+        rounded = result.weight
+    linear.weight.copy_(rounded)
     if hasattr(coverage, "fallbacks"):
         coverage.fallbacks[name] = {
             "method": "rtn",
@@ -303,7 +323,8 @@ def _linear_settings(layer_name, layer, linears, policy):
     for name, linear in linears.items():
         _, tags = classify_weight(f"{layer_name}.{name}.weight")
         settings[name] = policy.settings_for_name(f"{layer_name}.{name}.weight", tags)
-        _validate_native_shapes({name: linear}, settings[name])
+        if not settings[name].is_w8a8:
+            _validate_native_shapes({name: linear}, settings[name])
     if policy.target_scheme_rules:
         from flagos_compressor.calibration.plan import validate_layer_schemes
 
@@ -419,10 +440,21 @@ def quantize_layer_gptq(
             result = quantizers[name].quantize(
                 block_size=policy.gptq.block_size,
                 damp_percent=policy.gptq.damp_percent,
-                group_size=int(settings[name].group_size or -1),
+                group_size=settings[name].group_size,
                 desc_act=policy.gptq.desc_act,
                 static_groups=policy.gptq.static_groups,
+                scale_dtype=parse_w8a8_scale_dtype(settings[name].scale_dtype),
             )
+            if policy.is_w8a8:
+                linear.weight.copy_(result.weight.float() * result.scales.float())
+                results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
+                    "gptq",
+                    W8A8ChannelWeights(
+                        weight=result.weight.cpu(), weight_scale=result.scales.cpu(),
+                    ),
+                    packing="compressed-tensors", num_bits=8, symmetric=True,
+                )
+                continue
             linear.weight.data.copy_(result.weight)
             packed = pack_autogptq(
                 result.weight,
@@ -1039,6 +1071,7 @@ def quantize_model_sequential(
 
 __all__ = [
     "NativeQuantizedLayer",
+    "W8A8ChannelWeights",
     "quantize_layer_awq",
     "quantize_layer_autoround",
     "quantize_layer_gptq",

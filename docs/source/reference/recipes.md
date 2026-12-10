@@ -71,8 +71,8 @@ The method and format must agree:
 | Method | Required format |
 |--------|-----------------|
 | `mse` | `compressed-tensors` |
-| `gptq` | `gptq` |
-| `awq` | `awq` |
+| `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
+| `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
 | `autoround` | `gptq` |
 
 ## Selector fields
@@ -117,7 +117,7 @@ select:
 
 Per-selector entries may use `group_size`, `chunk_size`, and W8A8 `scale_dtype`. The supported `weight_format` values are `int4` and `int8`. Rules are evaluated in order and the last matching rule wins. CLI rules follow recipe rules, and CLI `--select-name` rules follow CLI `--select` rules. Global exclusions are applied after local rules.
 
-Per-selector mode supports MSE W4A16, W8A16, and W8A8. Do not combine per-selector entries with the top-level global `bits`, `activation_bits`, `scale_dtype`, `strategy`, `group_size`, or `chunk_size` settings for the same policy. The legacy homogeneous recipe form remains available.
+Per-selector mode supports MSE W4A16, W8A16, and W8A8. Do not combine per-selector entries with the top-level global `bits`, `activation_bits`, `scale_dtype`, `strategy`, `group_size`, or `chunk_size` settings for the same policy. To apply one set of options to all selected layers, put those options at the top level of the recipe.
 
 ## Calibration mapping
 

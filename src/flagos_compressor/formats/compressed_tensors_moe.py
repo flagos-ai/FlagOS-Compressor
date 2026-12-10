@@ -5,13 +5,13 @@ from typing import Any
 import torch
 
 from flagos_compressor.backends.base import BackendRunContext, QuantBackend
-from flagos_compressor.core.dtypes import parse_w8a8_scale_dtype
 from flagos_compressor.core.moe_layout import layout_by_name
 from flagos_compressor.formats.base import (
     ArtifactResult,
     WeightFormat,
     register_weight_format,
 )
+from flagos_compressor.formats.compressed_tensors import CompressedTensorsW8A8ChannelwiseFormat
 
 
 def fused_expert_bank_prefix(tensor_name: str) -> str:
@@ -173,41 +173,25 @@ class CompressedTensorsW8A8ChannelwiseMoEFusedFormat(WeightFormat):
             )
 
         proj_kind = params.get("proj_kind") or tensor_name.split(".")[-1]
-        n_candidates = int(params.get("n_candidates", 200))
-        chunk_size = int(params.get("chunk_size", 1024))
         layout = layout_by_name(params["layout"])
         prefix = fused_expert_bank_prefix(tensor_name)
         tensors: dict[str, torch.Tensor] = {}
-        generated: list[str] = []
+        channel_format = CompressedTensorsW8A8ChannelwiseFormat()
 
         for expert_id in range(int(weight.shape[0])):
             expert = weight[expert_id]
             if not layout.out_in_order:
                 expert = expert.transpose(0, 1)
             for proj_name, proj_weight in _per_expert_projections(proj_kind, expert):
-                proj_weight = proj_weight.contiguous()
-                in_features = int(proj_weight.shape[1])
-                quantized, scales = backend.run(
-                    "mse_int8_quant",
-                    proj_weight,
-                    group_size=in_features,
-                    n_candidates=n_candidates,
-                    chunk_size=chunk_size,
-                    scale_dtype=parse_w8a8_scale_dtype(
-                        params.get("scale_dtype", "float32")
-                    ),
-                    context=context,
+                result = channel_format.from_canonical(
+                    f"{prefix}.{expert_id}.{proj_name}.weight",
+                    proj_weight.contiguous(), backend, context, params,
                 )
-                base = f"{prefix}.{expert_id}.{proj_name}"
-                weight_name = f"{base}.weight"
-                scale_name = f"{base}.weight_scale"
-                tensors[weight_name] = quantized.cpu()
-                tensors[scale_name] = scales.cpu()
-                generated.extend((weight_name, scale_name))
+                tensors.update(result.tensors)
 
         return ArtifactResult(
             tensors=tensors,
-            generated_tensor_names=tuple(generated),
+            generated_tensor_names=tuple(tensors),
         )
 
 

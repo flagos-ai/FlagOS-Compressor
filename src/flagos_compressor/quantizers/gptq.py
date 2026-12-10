@@ -24,6 +24,12 @@ class GPTQResult:
     g_idx: torch.Tensor
 
 
+def channel_int8_scales(weight: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    maximum = weight.float().abs().amax(dim=1, keepdim=True)
+    scales = torch.where(maximum > 0, maximum / 127, 1.0).to(dtype)
+    return scales.clamp_min(torch.finfo(dtype).tiny)
+
+
 def _find_params(
     weight: torch.Tensor,
     *,
@@ -259,15 +265,18 @@ class GPTQQuantizer:
         *,
         block_size: int = 128,
         damp_percent: float = 0.01,
-        group_size: int = -1,
+        group_size: int | None = -1,
         desc_act: bool = False,
         static_groups: bool = False,
+        scale_dtype: torch.dtype = torch.float32,
     ) -> GPTQResult:
+        """Use None for channel INT8 codes and -1 for one full-width native group."""
         if self.num_samples == 0:
             raise RuntimeError("GPTQ requires at least one calibration batch")
         if block_size <= 0 or not 0 < damp_percent < 1:
             raise ValueError("Invalid GPTQ block_size or damp_percent")
-        if group_size == -1:
+        channelwise = group_size is None
+        if channelwise or group_size == -1:
             group_size = self.columns
         if group_size <= 0 or self.columns % group_size:
             raise ValueError(
@@ -283,7 +292,15 @@ class GPTQQuantizer:
         static_params: list[tuple[torch.Tensor, torch.Tensor]] = []
         scale_parts: list[torch.Tensor] = []
         zero_parts: list[torch.Tensor] = []
-        if static_groups:
+        channel_scale = None
+        if channelwise:
+            if self.bits != 8 or not self.symmetric:
+                raise ValueError("Channel INT8 export requires symmetric 8-bit full-row scales")
+            channel_scale = channel_int8_scales(weight, scale_dtype)
+            scale_parts.append(channel_scale)
+            zero_parts.append(torch.zeros_like(channel_scale))
+            channel_scale = channel_scale.float().flatten()
+        elif static_groups:
             for start in range(0, self.columns, group_size):
                 params = _find_params(
                     weight[:, start : start + group_size],
@@ -306,7 +323,8 @@ class GPTQQuantizer:
         hessian[diagonal, diagonal] += damp
         hessian_inverse = _inverse_hessian_factor(hessian)
 
-        quantized = torch.zeros_like(weight)
+        output_dtype = torch.int8 if channel_scale is not None else weight.dtype
+        quantized = torch.empty_like(weight, dtype=output_dtype)
         current_params: tuple[torch.Tensor, torch.Tensor] | None = None
         for block_start in range(0, self.columns, block_size):
             block_end = min(block_start + block_size, self.columns)
@@ -321,27 +339,28 @@ class GPTQQuantizer:
                 column = block_weight[:, offset]
                 divisor = block_inverse[offset, offset]
 
-                if static_groups:
-                    original_index = int(permutation[column_index]) if desc_act else column_index
-                    current_params = static_params[original_index // group_size]
-                elif column_index % group_size == 0:
-                    current_params = _find_params(
-                        weight[:, column_index : column_index + group_size],
-                        bits=self.bits,
-                        symmetric=self.symmetric,
-                    )
-                    scale_parts.append(current_params[0])
-                    zero_parts.append(current_params[1])
-
-                assert current_params is not None
-                scale, zero = current_params
-                qcolumn = _fake_quantize(
-                    column.unsqueeze(1),
-                    scale,
-                    zero,
-                    bits=self.bits,
-                ).flatten()
-                quantized[:, column_index] = qcolumn
+                if channel_scale is not None:
+                    code = torch.round(column / channel_scale).clamp(-128, 127).to(torch.int8)
+                    quantized[:, column_index] = code
+                    qcolumn = code.float() * channel_scale
+                else:
+                    if static_groups:
+                        original_index = int(permutation[column_index]) if desc_act else column_index
+                        current_params = static_params[original_index // group_size]
+                    elif column_index % group_size == 0:
+                        current_params = _find_params(
+                            weight[:, column_index : column_index + group_size],
+                            bits=self.bits,
+                            symmetric=self.symmetric,
+                        )
+                        scale_parts.append(current_params[0])
+                        zero_parts.append(current_params[1])
+                    assert current_params is not None
+                    scale, zero = current_params
+                    qcolumn = _fake_quantize(
+                        column.unsqueeze(1), scale, zero, bits=self.bits
+                    ).flatten()
+                    quantized[:, column_index] = qcolumn
                 error = (column - qcolumn) / divisor
                 block_weight[:, offset:] -= error.unsqueeze(1).matmul(
                     block_inverse[offset, offset:].unsqueeze(0)
@@ -364,7 +383,9 @@ class GPTQQuantizer:
 
         scales = torch.cat(scale_parts, dim=1)
         zeros = torch.cat(zero_parts, dim=1)
-        result_weight = quantized.reshape(self.weight.shape).to(self.weight.dtype)
+        result_weight = quantized.reshape(self.weight.shape)
+        if channel_scale is None:
+            result_weight = result_weight.to(self.weight.dtype)
         return GPTQResult(
             weight=result_weight,
             scales=scales,
