@@ -1,5 +1,6 @@
 import math
 
+import pytest
 import torch
 
 from flagos_compressor.packing.autogptq import pack_autogptq
@@ -35,6 +36,35 @@ def test_gptq_hessian_matches_autogptq_running_normalization():
         (math.sqrt(2) * flattened).t()
     )
     torch.testing.assert_close(quantizer.hessian, expected)
+
+
+@pytest.mark.parametrize("desc_act", [False, True])
+@pytest.mark.parametrize("scale_dtype", [torch.float32, torch.bfloat16])
+def test_channel_w8a8_exports_feedback_codes(desc_act, scale_dtype):
+    torch.manual_seed(7)
+    weight = torch.randn(5, 13).bfloat16()
+    weight[0].zero_()
+    weight[1].abs_()
+    quantizer = GPTQQuantizer(weight, bits=8)
+    quantizer.add_batch(torch.randn(3, 12, 13))
+    result = quantizer.quantize(block_size=4, desc_act=desc_act, group_size=None, scale_dtype=scale_dtype)
+    assert result.weight.dtype == torch.int8
+    assert result.scales.dtype == scale_dtype
+    assert result.scales.shape == (5, 1)
+    assert torch.all(result.scales > 0)
+    assert torch.count_nonzero(result.zeros) == 0
+    reconstructed = (result.weight.float() * result.scales.float()).to(weight.dtype)
+    torch.testing.assert_close(reconstructed.float(), weight.float(), atol=0.04, rtol=0.01)
+
+
+@pytest.mark.parametrize("group_size", [-1, 13])
+def test_full_width_native_int8_group_keeps_native_weights(group_size):
+    weight = torch.randn(5, 13)
+    quantizer = GPTQQuantizer(weight, bits=8)
+    quantizer.add_batch(torch.randn(2, 12, 13))
+    result = quantizer.quantize(group_size=group_size, scale_dtype=torch.bfloat16)
+    assert result.weight.dtype == weight.dtype
+    assert torch.all(result.zeros == 128)
 
 
 def test_gptq_quantize_and_native_pack_round_trip():

@@ -47,7 +47,11 @@ def _run_calibrated(args, policy) -> None:
         load_transformers_model,
     )
     from flagos_compressor.calibration.runner import quantize_model_sequential
-    from flagos_compressor.formats.native_quantized import save_native_quantized_model
+    from flagos_compressor.formats.native_quantized import (
+        prepare_gptq_w8a8_output,
+        save_gptq_w8a8,
+        save_native_quantized_model,
+    )
 
     backend = build_backend(args.backend, args.device, fallback_policy=args.fallback_policy)
     if not backend.is_available():
@@ -56,6 +60,8 @@ def _run_calibrated(args, policy) -> None:
         )
     device = backend.device
     with _calibration_source(args.input, backend) as model_source:
+        if policy.is_w8a8:
+            checkpoint = prepare_gptq_w8a8_output(model_source, args.output, original_source=args.input)
         model, tokenizer = load_transformers_model(
             model_source,
             trust_remote_code=policy.calibration.trust_remote_code,
@@ -93,6 +99,13 @@ def _run_calibrated(args, policy) -> None:
             layer_kwargs=layer_kwargs,
             report_path=Path(args.output) / "calibration_report.json",
         )
+        if policy.is_w8a8:
+            save_gptq_w8a8(
+                checkpoint, args.output, model, quantized, policy, calibration_blocks=len(batches)
+            )
+            logger.info("Done. GPTQ W8A8 exported Linear modules: %d", len(quantized))
+            logger.info("Checkpoint format: %s", policy.format)
+            return
         autoround_config = None
         if policy.method == "autoround":
             from flagos_compressor.integrations.autoround import (

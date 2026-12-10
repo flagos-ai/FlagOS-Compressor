@@ -26,7 +26,7 @@ FP32 or BF16.
 
 GPTQ is a calibrated weight-only method. It collects a running Hessian from representative activations, applies Cholesky-based error feedback, and can use activation ordering. True-sequential mode quantizes projection groups in sequence so later groups see the effect of earlier quantization.
 
-GPTQ uses the tensor ABI containing `qweight`, `qzeros`, `scales`, and `g_idx`. Its defaults are:
+GPTQ A16 uses the tensor ABI containing `qweight`, `qzeros`, `scales`, and `g_idx`. Its defaults are:
 
 - block size `128`
 - damp percent `0.01`
@@ -35,20 +35,22 @@ GPTQ uses the tensor ABI containing `qweight`, `qzeros`, `scales`, and `g_idx`. 
 - `true_sequential=true`
 - `symmetric=true`
 
-GPTQ currently supports weight-only A16 group quantization and maps to the native GPTQ format. Whether a runtime can load a particular GPTQ artifact depends on the loader, projection shapes, and kernel implementation.
+GPTQ currently supports weight-only A16 group quantization and maps it to the native GPTQ format. Whether a runtime can load a particular GPTQ artifact depends on the loader, projection shapes, and kernel implementation.
+
+GPTQ W8A8 uses symmetric per-channel INT8 weights and dynamic per-token INT8 activations in `compressed-tensors` format. Omit `group_size`. Both logical zero points are zero.
 
 ## AWQ
 
-AWQ is a calibrated method that searches activation-aware scaling candidates and can apply output-MSE clipping. Its native GEMM path uses asymmetric zero points and GEMM-oriented packing.
+AWQ is a calibrated method that searches activation-aware scaling candidates and can apply output-MSE clipping.
 
 The current policy requires:
 
-- 4-bit weights
+- 4-bit or 8-bit weights (W4A16 or W8A16)
 - A16 activations
 - group strategy
-- zero points enabled
+- `awq.zero_point: true` for native AWQ GEMM export
 
-The defaults include duo scaling, output clipping, a 20-point search grid, and a 1 GiB maximum chunk-memory setting. AWQ maps to the native AWQ format. The target runtime must support the corresponding AWQ GEMM ABI.
+The defaults include duo scaling, output clipping, a 20-point search grid, and a 1 GiB maximum chunk-memory setting. Native W4 GEMM stores group zero points in `qzeros`. The current calibration runner produces symmetric W8 weights without an explicit zero-point tensor, which the native GEMM packer requires. Use GPTQ-compatible packing for calibrated W8A16.
 
 ## AutoRound
 
@@ -67,8 +69,8 @@ The implementation enforces this mapping:
 | Method | Output format |
 |--------|---------------|
 | MSE | `compressed-tensors` |
-| GPTQ | `gptq` |
-| AWQ | `awq` |
+| GPTQ | `gptq` for A16 or `compressed-tensors` for W8A8 |
+| AWQ | `awq` by default, `gptq` for W8A16 or per-selector rules |
 | AutoRound | `gptq` with AutoRound provenance |
 
 The format is inferred from the method when omitted. An incompatible explicit format is rejected.

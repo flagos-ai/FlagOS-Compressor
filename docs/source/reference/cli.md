@@ -69,7 +69,7 @@ Per-selector mode is an alternate selection form. It uses clauses such as:
 --select attention=int8 activation-bits=8 strategy=channel scale-dtype=fp32
 ```
 
-Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format is `int4` or `int8`. Selector-local options reuse CLI names without `--`: `activation-bits`, `strategy`, `group-size`, `scale-dtype`, and `chunk-size`. Local `activation-bits` and `strategy` are required. Built-in and name rules are ordered, with the last matching rule winning; global exclusions are applied afterward. Do not mix selector-local clauses with the legacy homogeneous selection form.
+Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format is `int4` or `int8`. Selector-local options reuse CLI names without `--`: `activation-bits`, `strategy`, `group-size`, `scale-dtype`, and `chunk-size`. Local `activation-bits` and `strategy` are required. Built-in and name rules are ordered, with the last matching rule winning; global exclusions are applied afterward. Use either plain selectors with one set of quantization options or clauses that specify options for each selector.
 
 GPTQ, AWQ, and AutoRound accept selector-local groupwise W4A16/W8A16
 clauses and export GPTQ-compatible tensors with calibration provenance.
@@ -95,11 +95,11 @@ The method determines the default format and restricts compatible formats:
 | Method | Format |
 |--------|--------|
 | `mse` | `compressed-tensors` |
-| `gptq` | `gptq` |
-| `awq` | `awq` |
+| `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
+| `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
 | `autoround` | `gptq` |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
 
 ### Calibration options
 
@@ -145,8 +145,8 @@ Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`
 and `awq.mapping_scope`. The layer report records the chosen scale strategy and
 the sample and output that exceeded tolerance on each rejected attempt.
 
-AWQ requires group strategy and A16 activations. Legacy GEMM exports require
-4-bit or 8-bit weights and zero points. Selector-local GPTQ-compatible exports support
+AWQ requires group strategy and A16 activations. Native GEMM packing requires
+an explicit zero-point tensor, which the current W8 calibration path omits. Selector-local GPTQ-compatible exports support
 W4/W8; W8 is symmetric. Set `--no-awq-zero-point` when the target loader also
 requires symmetric W4. Check support for per-module overrides in that runtime.
 

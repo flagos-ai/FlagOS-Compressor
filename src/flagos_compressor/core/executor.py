@@ -287,10 +287,12 @@ def _routed_moe_runtime_targets(
     return targets
 
 
-def _patch_compressed_tensors_config(
+def write_compressed_tensors_metadata(
     output_path: Path,
     plan: ExecutionPlan,
-) -> dict:
+    *,
+    architecture: str | None = None,
+) -> None:
     config_path = output_path / "config.json"
     if not config_path.exists():
         raise FileNotFoundError(
@@ -298,6 +300,9 @@ def _patch_compressed_tensors_config(
         )
     with config_path.open("r", encoding="utf-8") as f:
         config = json.load(f)
+
+    if architecture is not None:
+        config["architectures"] = [architecture]
 
     selected_by_scheme: dict[
         tuple[int, int, str, int | None], set[str]
@@ -387,7 +392,7 @@ def _patch_compressed_tensors_config(
     config["quantization_config"] = quantization_config
     with config_path.open("w", encoding="utf-8") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
-    return quantization_config
+    _write_quantization_manifest(output_path, plan, quantization_config)
 
 
 def _write_quantization_manifest(
@@ -834,8 +839,7 @@ def finalize_execution(
     checkpoint.write_index(output, weight_map, total_size=total_size)
     artifact_kind = plan.metadata.get("artifact_kind")
     if artifact_kind == "compressed_tensors":
-        quantization_config = _patch_compressed_tensors_config(output, plan)
-        _write_quantization_manifest(output, plan, quantization_config)
+        write_compressed_tensors_metadata(output, plan)
     else:
         _patch_bf16_config(output, plan)
     report.output_tensors = len(weight_map)

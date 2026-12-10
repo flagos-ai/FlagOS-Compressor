@@ -320,7 +320,7 @@ class QuantizationPolicy:
                 )
         expected_format = {
             "mse": "compressed-tensors",
-            "gptq": "gptq",
+            "gptq": "compressed-tensors" if self.is_w8a8 else "gptq",
             "awq": "gptq" if self.target_scheme_rules else "awq",
             "autoround": "gptq",
         }[self.method]
@@ -336,7 +336,12 @@ class QuantizationPolicy:
             raise ValueError("num_bits must be 4 or 8")
         if self.activation_num_bits not in (8, 16):
             raise ValueError("activation_num_bits must be 8 or 16")
-        if self.method in {"gptq", "awq", "autoround"} and self.activation_num_bits != 16:
+        gptq_channel = self.method == "gptq" and self.is_w8a8
+        if gptq_channel and self.target_scheme_rules:
+            raise ValueError("GPTQ W8A8 uses a homogeneous channel policy")
+        if gptq_channel and not self.gptq.symmetric:
+            raise ValueError("GPTQ W8A8 requires symmetric weights")
+        if self.method in {"gptq", "awq", "autoround"} and self.activation_num_bits != 16 and not gptq_channel:
             raise ValueError(f"{self.method.upper()} currently supports weight-only A16")
         if self.method == "awq" and self.format == "awq" and not self.awq.zero_point:
             raise ValueError("Native AutoAWQ GEMM requires awq.zero_point=true")
@@ -344,7 +349,7 @@ class QuantizationPolicy:
             raise ValueError("Native AutoRound currently requires symmetric weights")
         if self.strategy not in {"group", "channel"}:
             raise ValueError("strategy must be 'group' or 'channel'")
-        if self.method in {"gptq", "awq", "autoround"} and self.strategy != "group":
+        if self.method in {"gptq", "awq", "autoround"} and self.strategy != "group" and not gptq_channel:
             raise ValueError(f"{self.method.upper()} requires group strategy")
         if self.activation_num_bits == 8 and (
             self.num_bits != 8 or self.strategy != "channel"
