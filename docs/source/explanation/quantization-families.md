@@ -56,11 +56,13 @@ The defaults include duo scaling, output clipping, a 20-point search grid, and a
 
 AutoRound optimizes learnable rounding offsets and can tune quantization ranges with min/max updates. Quantized-input cascading lets later optimization steps consume quantized inputs. The current integration runs on a single device and uses settings for iterations, learning rates, batch size, gradient accumulation, momentum, min/max tuning, and quantized-input cascading.
 
-AutoRound currently requires symmetric weights, A16 activations, and group strategy. It uses the GPTQ tensor ABI for storage but retains `algorithm: autoround` provenance in the output metadata. Algorithm choice and packing format are separate concerns. An official AutoRound JSON configuration can supply method settings, while explicit CLI and recipe values take precedence.
+For W4A16 and W8A16, AutoRound currently requires symmetric weights, A16 activations, and group strategy. It uses the GPTQ tensor ABI for storage but retains `algorithm: autoround` provenance in the output metadata. Algorithm choice and packing format are separate concerns. An official AutoRound JSON configuration can supply method settings, while explicit CLI and recipe values take precedence.
 The official AutoRound package is optional and loaded lazily only for explicit
 reference or parity workflows. Native execution does not import it. Exported
 metadata uses `provider: flagos-compressor` while retaining official-compatible
 field names.
+
+AutoRound W8A8 uses symmetric per-channel INT8 weights and dynamic per-token INT8 activations.
 
 ## Method and format mapping
 
@@ -71,7 +73,7 @@ The implementation enforces this mapping:
 | MSE | `compressed-tensors` |
 | GPTQ | `gptq` for A16 or `compressed-tensors` for W8A8 |
 | AWQ | `awq` by default, `gptq` for W8A16 or per-selector rules |
-| AutoRound | `gptq` with AutoRound provenance |
+| AutoRound | `gptq` for A16 or `compressed-tensors` for W8A8, with AutoRound provenance |
 
 The format is inferred from the method when omitted. An incompatible explicit format is rejected.
 

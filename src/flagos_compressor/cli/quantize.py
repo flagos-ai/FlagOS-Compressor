@@ -103,7 +103,7 @@ def _run_calibrated(args, policy) -> None:
             save_gptq_w8a8(
                 checkpoint, args.output, model, quantized, policy, calibration_blocks=len(batches)
             )
-            logger.info("Done. GPTQ W8A8 exported Linear modules: %d", len(quantized))
+            logger.info("Done. %s W8A8 exported Linear modules: %d", policy.method.upper(), len(quantized))
             logger.info("Checkpoint format: %s", policy.format)
             return
         autoround_config = None

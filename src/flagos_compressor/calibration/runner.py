@@ -39,7 +39,7 @@ from flagos_compressor.quantizers.awq import (
     search_awq_scale,
     should_skip_awq_clip,
 )
-from flagos_compressor.quantizers.autoround import AutoRoundLinear, SignSGD
+from flagos_compressor.quantizers.autoround import AutoRoundLinear, SignSGD, fake_quantize_input
 from flagos_compressor.quantizers.gptq import GPTQQuantizer, channel_int8_scales
 
 logger = logging.getLogger(__name__)
@@ -229,7 +229,7 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
         )
         packed, packing = _pack_awq_result(linear, result, policy)
         rounded = result.weight
-    elif policy.method == "gptq" and policy.is_w8a8:
+    elif policy.method in {"gptq", "autoround"} and policy.is_w8a8:
         weight = linear.weight.float()
         if not torch.isfinite(weight).all():
             raise ValueError("RTN cannot quantize non-finite weights")
@@ -616,7 +616,8 @@ def quantize_layer_autoround(
         name: AutoRoundLinear(
             linear,
             bits=settings[name].num_bits,
-            group_size=int(settings[name].group_size or -1),
+            group_size=linear.in_features if policy.is_w8a8 else int(settings[name].group_size),
+            channel_scale_dtype=parse_w8a8_scale_dtype(policy.scale_dtype) if policy.is_w8a8 else None,
             enable_minmax_tuning=policy.autoround.enable_minmax_tuning,
         )
         for name, linear in linears.items()
@@ -740,8 +741,17 @@ def quantize_layer_autoround(
                 wrapper.value.copy_(best_value.to(device))
                 wrapper.min_scale.copy_(best_minimum.to(device))
                 wrapper.max_scale.copy_(best_maximum.to(device))
-                quantized = wrapper.quantized()
                 linear = linears[name]
+                if policy.is_w8a8:
+                    codes, scales = wrapper.channel_codes()
+                    linear.weight.copy_(codes * scales.float())
+                    results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
+                        "autoround",
+                        W8A8ChannelWeights(codes.to(torch.int8).cpu(), scales.cpu()),
+                        packing="compressed-tensors", num_bits=8, symmetric=True,
+                    )
+                    continue
+                quantized = wrapper.quantized()
                 linear.weight.copy_(quantized.weight)
                 g_idx = torch.arange(
                     linear.in_features,
@@ -769,11 +779,19 @@ def quantize_layer_autoround(
         for parameter, requires_grad in original_grad_state:
             parameter.requires_grad_(requires_grad)
 
-    quantized_outputs = forward_layer_samples(
-        layer,
-        input_samples,
-        device=device,
-    )
+    # The restored linears contain rounded weights. Quantize their inputs too
+    # when collecting the hidden states for the next block.
+    handles = []
+    try:
+        if policy.is_w8a8:
+            for linear in linears.values():
+                handles.append(linear.register_forward_pre_hook(
+                    lambda _module, args: (fake_quantize_input(args[0]), *args[1:])
+                ))
+        quantized_outputs = forward_layer_samples(layer, input_samples, device=device)
+    finally:
+        for handle in handles:
+            handle.remove()
     logger.info("%s AutoRound best calibration loss: %.6g", layer_name, best_loss)
     return results, fp_outputs, quantized_outputs
 
