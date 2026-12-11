@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from flagos_compressor.backends.registry import build_backend
 from flagos_compressor.cli.helpers import build_quantization_policy, ensure_no_unmatched, print_plan
@@ -55,7 +55,31 @@ def _run_calibrated(args, policy) -> None:
             f"{backend.name.upper()} calibration requested but the backend is unavailable"
         )
     device = backend.device
-    with _calibration_source(args.input, backend) as model_source:
+    execution = None
+    devices = getattr(args, "calibration_devices", None)
+    if devices:
+        if policy.method not in {"awq", "autoround"}:
+            raise ValueError(
+                "Parallel calibration currently supports AWQ and AutoRound"
+            )
+        from flagos_compressor.core.parallel import normalize_devices
+        from flagos_compressor.calibration.parallel import CalibrationExecution
+
+        devices = normalize_devices(args.backend, devices)
+        primary = normalize_devices(args.backend, [str(device)])[0]
+        if devices[0] != primary:
+            raise ValueError("First calibration device must match --device")
+    checkpoints = None
+    checkpoint_dir = getattr(args, "calibration_checkpoint_dir", None)
+    with ExitStack() as stack:
+        if devices:
+            execution = CalibrationExecution(
+                tuple(devices),
+                batch_size=getattr(args, "calibration_microbatch_size", 8),
+                expert_chunk_size=getattr(args, "calibration_expert_chunk_size", 16),
+            )
+            stack.callback(execution.close)
+        model_source = stack.enter_context(_calibration_source(args.input, backend))
         model, tokenizer = load_transformers_model(
             model_source,
             trust_remote_code=policy.calibration.trust_remote_code,
@@ -74,6 +98,19 @@ def _run_calibrated(args, policy) -> None:
                 "Resolved calibrated module bit widths: %s", plan["weight_bits_counts"]
             )
         batches = build_calibration_batches(tokenizer, policy.calibration)
+        if checkpoint_dir:
+            from flagos_compressor.calibration.checkpoint import (
+                LayerCheckpoints,
+                calibration_identity,
+            )
+
+            identity = calibration_identity(
+                args.input,
+                policy,
+                batches,
+                excluded_paths=(args.output, checkpoint_dir),
+            )
+            checkpoints = LayerCheckpoints(checkpoint_dir, identity)
         samples, layer_kwargs = prepare_calibration_inputs(
             model,
             layers,
@@ -92,6 +129,9 @@ def _run_calibrated(args, policy) -> None:
             ),
             layer_kwargs=layer_kwargs,
             report_path=Path(args.output) / "calibration_report.json",
+            execution=execution,
+            checkpoints=checkpoints,
+            release_finished=bool(execution is not None or checkpoints is not None),
         )
         autoround_config = None
         if policy.method == "autoround":
