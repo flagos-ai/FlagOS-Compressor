@@ -142,7 +142,7 @@ tensor-parallel configuration.
 Check all of the following in the target environment:
 
 - the inference framework version supports the declared `compressed-tensors`,
-  GPTQ, AWQ, or AutoRound format;
+  GPTQ, or AWQ format;
 - the loader supports the model architecture and exact tensor names;
 - the hardware has kernels for the selected W4A16, W8A16, W8A8, GPTQ, AWQ, or
   AutoRound path;
@@ -152,7 +152,7 @@ Check all of the following in the target environment:
   failure.
 
 For compressed-tensors output, review `quantization_manifest.json` and
-`quantization_report.json` when present. For native GPTQ or AutoRound, review
+`quantization_report.json` when present. For GPTQ A16 or AutoRound A16, review
 `quantize_config.json` and the native tensors. For native AWQ, review
 `quant_config.json` and the native tensors.
 

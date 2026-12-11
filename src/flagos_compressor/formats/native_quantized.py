@@ -266,9 +266,10 @@ def save_gptq_w8a8(
     from flagos_compressor.core.executor import write_compressed_tensors_metadata
 
     if not quantized:
-        raise ValueError("GPTQ W8A8 selectors did not match any Linear modules")
+        raise ValueError(f"{policy.method.upper()} W8A8 selectors did not match any Linear modules")
     output = Path(destination)
-    plan = ExecutionPlan(metadata={"algorithm": {"name": "gptq", **asdict(policy.gptq)}})
+    controls = policy.autoround if policy.method == "autoround" else policy.gptq
+    plan = ExecutionPlan(metadata={"algorithm": {"name": policy.method, **asdict(controls)}})
     fmt = compressed_tensors_format(policy)
     for name, weight in model.named_parameters(remove_duplicate=False):
         if not name.endswith(".weight") or weight.ndim != 2:
@@ -286,7 +287,7 @@ def save_gptq_w8a8(
     total_size = sum(t.numel() * t.element_size() for t in state.values())
     checkpoint.write_index(output, split.tensor_to_filename, total_size=total_size)
     report = {
-        "method": "gptq", "format": "compressed-tensors", "quantized_linears": len(quantized),
+        "method": policy.method, "format": "compressed-tensors", "quantized_linears": len(quantized),
         "fallback_linears": sum(layer.algorithm == "rtn" for layer in quantized.values()),
         "weight_zero_point": 0, "activation_zero_point": 0,
         "group_size": "full input width per output channel",

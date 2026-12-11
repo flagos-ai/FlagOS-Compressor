@@ -97,9 +97,9 @@ The method determines the default format and restricts compatible formats:
 | `mse` | `compressed-tensors` |
 | `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
 | `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
-| `autoround` | `gptq` |
+| `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound A16 currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
 
 ### Calibration options
 
@@ -164,7 +164,7 @@ requires symmetric W4. Check support for per-module overrides in that runtime.
 | `--autoround-minmax-tuning` / `--no-autoround-minmax-tuning` | flag | true | Enable min/max tuning |
 | `--autoround-quantized-input` / `--no-autoround-quantized-input` | flag | true | Enable quantized-input cascading |
 
-AutoRound uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
+AutoRound A16 uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
 When importing an official AutoRound JSON configuration, the bridge recognizes
 `scheme`, `bits`, `group_size`, `iters`, `nsamples`, `seqlen`, and both
 `enable_quantized_input` and the official historical spelling

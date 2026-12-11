@@ -73,7 +73,7 @@ The method and format must agree:
 | `mse` | `compressed-tensors` |
 | `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
 | `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
-| `autoround` | `gptq` |
+| `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
 
 ## Selector fields
 
@@ -166,7 +166,7 @@ autoround:
   official_config: /data/autoround/config.json
 ```
 
-`official_config` imports an official AutoRound JSON configuration at lower priority. The bridge recognizes `scheme`, `bits`, `group_size`, `iters`, `nsamples`, `seqlen`, and both `enable_quantized_input` and the historical `enable_quanted_input` spelling. Explicit CLI values override recipe values. Recipe values override imported values. Built-in policy defaults fill remaining fields. The output retains AutoRound algorithm provenance even though its tensor ABI is GPTQ-compatible and identifies `flagos-compressor` as the provider. Ready-made recipes are available under `examples/recipes/`.
+`official_config` imports an official A16 AutoRound JSON configuration at lower priority. The bridge recognizes `scheme`, `bits`, `group_size`, `iters`, `nsamples`, `seqlen`, and both `enable_quantized_input` and the historical `enable_quanted_input` spelling. Explicit CLI values override recipe values. Recipe values override imported values. Built-in policy defaults fill remaining fields. The A16 output retains AutoRound algorithm provenance even though its tensor ABI is GPTQ-compatible and identifies `flagos-compressor` as the provider. For native W8A8, use the [AutoRound W8A8 recipe](../../../examples/recipes/autoround-w8a8.yaml).
 
 ## Unselected weights
 
