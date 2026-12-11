@@ -86,6 +86,35 @@ def test_awq_scale_and_clip_search_return_channelwise_values():
     assert torch.isfinite(maxima).all()
 
 
+@pytest.mark.parametrize("bits", [4, 8])
+@pytest.mark.parametrize("weight_dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("input_dtype", [torch.float32, torch.bfloat16])
+def test_awq_clip_accepts_mixed_activation_and_weight_dtypes(
+    bits, weight_dtype, input_dtype
+):
+    torch.manual_seed(42)
+    weight = torch.randn(8, 256, dtype=weight_dtype)
+    inputs = torch.randn(17, 256, dtype=input_dtype)
+    original = weight.clone()
+    maximum = search_awq_clip(
+        weight,
+        inputs,
+        bits=bits,
+        group_size=128,
+        zero_point=False,
+        n_grid=8,
+        sample_tokens=16,
+        output_chunk_size=3,
+    )
+    assert maximum.dtype == weight_dtype
+    assert maximum.shape == (8, 2, 1)
+    assert torch.isfinite(maximum).all()
+    original_maximum = weight.reshape(8, 2, 128).abs().amax(-1, keepdim=True)
+    assert (maximum <= original_maximum).all()
+    assert (maximum >= original_maximum * 0.5).all()
+    torch.testing.assert_close(weight, original, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("schemes", [None, [(4, 4, True), (8, 8, False)]])
 def test_awq_scale_search_handles_transposed_expert_weights(schemes):
     from flagos_compressor.calibration.moe import LinearExperts2D

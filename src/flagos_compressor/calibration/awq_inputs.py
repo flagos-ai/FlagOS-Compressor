@@ -75,10 +75,39 @@ class AWQReplay(nn.Module):
         self.module = module
         self.calls = calls
 
-    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+    def iter_outputs(self, inputs: torch.Tensor):
+        """Replay one call at a time without retaining all accelerator outputs."""
         if not self.calls or sum(call.rows for call in self.calls) != inputs.shape[0]:
             raise ValueError("AWQ captured calls do not match the feature rows")
-        outputs = []
+        execution = getattr(self.module, "_calibration_execution", None)
+        if execution is not None:
+            from .parallel import merge_samples
+
+            offset = 0
+            for start in range(0, len(self.calls), execution.batch_size):
+                calls = self.calls[start : start + execution.batch_size]
+                samples = []
+                for call in calls:
+                    hidden = inputs[offset : offset + call.rows]
+                    offset += call.rows
+                    args = _copy_arguments(call.args, inputs.device)
+                    kwargs = _copy_arguments(call.kwargs, inputs.device)
+                    if call.input_key is None:
+                        args = (hidden, *args)
+                    else:
+                        kwargs[call.input_key] = hidden
+                    samples.append((args, kwargs))
+                args, kwargs, sizes = merge_samples(samples)
+                output = self.module(*args, **kwargs)
+                if isinstance(output, (tuple, list)):
+                    output = output[0]
+                elif hasattr(output, "last_hidden_state"):
+                    output = output.last_hidden_state
+                if not isinstance(output, torch.Tensor):
+                    raise TypeError("AWQ inspected module must return a tensor output")
+                yield from output.split(sizes, dim=0)
+                del output
+            return
         offset = 0
         for call in self.calls:
             hidden = inputs[offset:offset + call.rows]
@@ -96,5 +125,8 @@ class AWQReplay(nn.Module):
                 output = output.last_hidden_state
             if not isinstance(output, torch.Tensor):
                 raise TypeError("AWQ inspected module must return a tensor output")
-            outputs.append(output)
-        return torch.cat(outputs, dim=0)
+            yield output
+            del output
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        return torch.cat(list(self.iter_outputs(inputs)), dim=0)
