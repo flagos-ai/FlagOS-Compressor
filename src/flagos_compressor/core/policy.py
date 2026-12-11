@@ -70,6 +70,9 @@ class AWQPolicy:
     apply_clip: bool = True
     n_grid: int = 20
     max_chunk_memory: int = 1024 * 1024 * 1024
+    scale_retry: str = "none"
+    identity_fallback: bool = False
+    mapping_scope: str = "all"
 
     def __post_init__(self) -> None:
         normalized = self.version.lower()
@@ -78,6 +81,16 @@ class AWQPolicy:
             raise ValueError("Only AutoAWQ GEMM checkpoint format is currently supported")
         if self.n_grid <= 0 or self.max_chunk_memory <= 0:
             raise ValueError("awq.n_grid and max_chunk_memory must be positive")
+        if self.scale_retry not in {"none", "power_of_two"}:
+            raise ValueError("awq.scale_retry must be none or power_of_two")
+        if not isinstance(self.identity_fallback, bool):
+            raise ValueError("awq.identity_fallback must be a boolean")
+        if self.identity_fallback and self.scale_retry != "power_of_two":
+            raise ValueError(
+                "awq.identity_fallback requires awq.scale_retry=power_of_two"
+            )
+        if self.mapping_scope not in {"all", "expert_local"}:
+            raise ValueError("awq.mapping_scope must be all or expert_local")
 
 
 @dataclass(frozen=True)
@@ -307,9 +320,9 @@ class QuantizationPolicy:
                 )
         expected_format = {
             "mse": "compressed-tensors",
-            "gptq": "gptq",
+            "gptq": "compressed-tensors" if self.is_w8a8 else "gptq",
             "awq": "gptq" if self.target_scheme_rules else "awq",
-            "autoround": "gptq",
+            "autoround": "compressed-tensors" if self.is_w8a8 else "gptq",
         }[self.method]
         if self.format is None:
             object.__setattr__(self, "format", expected_format)
@@ -323,17 +336,20 @@ class QuantizationPolicy:
             raise ValueError("num_bits must be 4 or 8")
         if self.activation_num_bits not in (8, 16):
             raise ValueError("activation_num_bits must be 8 or 16")
-        if self.method in {"gptq", "awq", "autoround"} and self.activation_num_bits != 16:
+        calibrated_channel = self.method in {"gptq", "autoround"} and self.is_w8a8
+        if calibrated_channel and self.target_scheme_rules:
+            raise ValueError(f"{self.method.upper()} W8A8 uses a homogeneous channel policy")
+        if calibrated_channel and not self.gptq.symmetric:
+            raise ValueError(f"{self.method.upper()} W8A8 requires symmetric weights")
+        if self.method in {"gptq", "awq", "autoround"} and self.activation_num_bits != 16 and not calibrated_channel:
             raise ValueError(f"{self.method.upper()} currently supports weight-only A16")
-        if self.method == "awq" and self.format == "awq" and self.num_bits != 4:
-            raise ValueError("AutoAWQ GEMM currently supports only 4-bit weights")
         if self.method == "awq" and self.format == "awq" and not self.awq.zero_point:
             raise ValueError("Native AutoAWQ GEMM requires awq.zero_point=true")
         if self.method == "autoround" and not self.gptq.symmetric:
             raise ValueError("Native AutoRound currently requires symmetric weights")
         if self.strategy not in {"group", "channel"}:
             raise ValueError("strategy must be 'group' or 'channel'")
-        if self.method in {"gptq", "awq", "autoround"} and self.strategy != "group":
+        if self.method in {"gptq", "awq", "autoround"} and self.strategy != "group" and not calibrated_channel:
             raise ValueError(f"{self.method.upper()} requires group strategy")
         if self.activation_num_bits == 8 and (
             self.num_bits != 8 or self.strategy != "channel"

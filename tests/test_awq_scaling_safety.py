@@ -1,5 +1,6 @@
 import copy
 import json
+from dataclasses import replace
 
 import pytest
 import torch
@@ -7,6 +8,7 @@ from torch import nn
 
 from flagos_compressor.calibration.awq_safety import (
     AWQConsumerDiscovery, AWQScalingCheck, AWQScaleTransaction,
+    AWQScalingToleranceError,
 )
 from flagos_compressor.calibration.mappings import infer_awq_mappings
 from flagos_compressor.calibration.runner import quantize_model_sequential
@@ -59,6 +61,70 @@ def force_scale(monkeypatch):
                         lambda *args, **kwargs: torch.tensor([0.5, 2.0] * 4))
 
 
+@pytest.mark.parametrize("scale,expected", [(1.1, "power_of_two"), (2.0, "identity")])
+def test_numeric_retry_uses_original_weights_inputs_and_references(monkeypatch, scale, expected):
+    from flagos_compressor.calibration import runner
+
+    block = BranchedBlock("clone").eval()
+    original = copy.deepcopy(block.state_dict())
+    sample = torch.randn(1, 6, 8)
+    reference = block.input_layernorm(sample).detach().reshape(-1, 8)
+    monkeypatch.setattr(runner, "search_awq_scale", lambda *args, **kwargs: torch.full((8,), scale))
+    original_clip = runner.search_awq_clip
+    monkeypatch.setattr(runner, "should_skip_awq_clip", lambda name: False)
+
+    def check_clip(weight, inputs, **kwargs):
+        torch.testing.assert_close(inputs.reshape(-1, 8), reference, rtol=0, atol=0)
+        return original_clip(weight, inputs, **kwargs)
+
+    monkeypatch.setattr(runner, "search_awq_clip", check_clip)
+    selected = policy()
+    selected = replace(selected, awq=replace(selected.awq, scale_retry="power_of_two",
+                                              identity_fallback=True))
+    report = {}
+    result = runner.quantize_layer_awq("layer", block, [((sample,), {})], selected,
+                                       device=torch.device("cpu"), scaling_report=report)
+    assert result and report["state"] == "passed" and report["scale_strategy"] == expected
+    assert "failure" not in report and "error" not in report
+    attempts = [failure["strategy"] for failure in report["rejected_scaling"]]
+    assert attempts == (["searched"] if expected == "power_of_two" else ["searched", "power_of_two"])
+    torch.testing.assert_close(block.input_layernorm.weight, original["input_layernorm.weight"],
+                               rtol=0, atol=0)
+
+
+def test_expert_local_mappings_keep_shared_and_routed_pairs_and_dense_layers():
+    block = BranchedBlock()
+    mlp = block.mlp = nn.Module()
+    block.post_attention_layernorm = nn.LayerNorm(8)
+    expert = nn.Module()
+    expert.up_proj = nn.Linear(8, 8)
+    expert.down_proj = nn.Linear(8, 8)
+    mlp.experts = nn.ModuleList([expert])
+    mlp.shared_expert = copy.deepcopy(expert)
+    selected = {name for name, child in block.named_modules() if isinstance(child, nn.Linear)}
+    mappings = infer_awq_mappings(block, selected, mapping_scope="expert_local")
+    assert {mapping.previous_name for mapping in mappings} == {
+        "mlp.experts.0.up_proj", "mlp.shared_expert.up_proj"}
+    dense = BranchedBlock()
+    assert infer_awq_mappings(dense, selected, mapping_scope="expert_local") == infer_awq_mappings(dense, selected)
+
+
+def test_power_of_two_retry_preserves_unrepresentable_offset_norm_channels():
+    class Qwen3_5RMSNorm(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = nn.Parameter(torch.tensor([0.125, 0.001], dtype=torch.bfloat16))
+
+    norm = Qwen3_5RMSNorm()
+    linear = nn.Linear(2, 8, bias=False, dtype=torch.bfloat16)
+    original = norm.weight.detach().clone()
+    consumer = linear.weight.detach().clone()
+    scales = apply_awq_scale(norm, [linear], torch.tensor([1.9, 1.9]), power_of_two=True)
+    torch.testing.assert_close(scales, torch.tensor([2., 1.]))
+    torch.testing.assert_close((1 + norm.weight.float()) * scales, 1 + original.float(), rtol=0, atol=0)
+    torch.testing.assert_close(linear.weight.float(), consumer.float() * scales, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("mode", ["direct", "view"])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_new_floating_branch_is_balanced_but_not_quantized(tmp_path, monkeypatch, mode, dtype):
@@ -78,6 +144,34 @@ def test_new_floating_branch_is_balanced_but_not_quantized(tmp_path, monkeypatch
     assert report["checked_samples"] == 1
     assert report["mappings"][0]["discovered"] == ["self_attn.auxiliary"]
     assert sample[1]["shared"] == {"calls": 0}
+
+
+def test_route_change_with_same_expert_counts_stops_verification():
+    from flagos_compressor.calibration.moe import LinearExperts2D
+    from flagos_compressor.calibration.runner import _run_samples
+
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            bank = nn.Module()
+            bank.down_proj = nn.Parameter(torch.ones(2, 4, 4))
+            bank.up_proj = nn.Parameter(torch.ones(2, 4, 4))
+            self.experts = LinearExperts2D(bank)
+            self.ids = torch.tensor([[0], [1]])
+
+        def forward(self, inputs):
+            return self.experts(inputs, self.ids, torch.ones_like(self.ids, dtype=inputs.dtype))
+
+    layer = RoutedBlock()
+    samples = [((torch.ones(2, 4),), {})]
+    device = torch.device("cpu")
+    check = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with check.capture_branches(layer):
+        _run_samples(layer, samples, device, before_forward=check.begin_sample, after_forward=check.observe)
+    layer.ids = layer.ids.flip(0)
+    with pytest.raises(RuntimeError, match="expert routing changed"):
+        check.verify(layer, samples, device)
+    assert "failure" not in check.report
 
 
 @pytest.mark.parametrize("mode", ["clone"])
@@ -450,3 +544,25 @@ def test_global_drift_remains_rejected_with_outlier_aware_local_bound():
     assert error['max_error_over_elementwise_tolerance'] < 1
     assert error['relative_rms_error'] > 0.02
     assert not passed
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32, torch.float64])
+def test_scaling_tolerance_error_keeps_metrics_and_dtype_limits(dtype):
+    layer = nn.Identity()
+    inputs = torch.ones(4, dtype=dtype)
+    samples = [((inputs,), {})]
+    check = AWQScalingCheck(layer, samples)
+    check.observe(0, inputs, {})
+    inputs.mul_(2)
+
+    with pytest.raises(AWQScalingToleranceError, match="sample 0, output") as raised:
+        check.verify(layer, samples, torch.device("cpu"))
+
+    error = raised.value
+    dtype_key = str(dtype).removeprefix("torch.")
+    limits = check.report["tolerances_by_output_dtype"]
+    assert error.sample_index == 0 and error.output == "output"
+    assert error.metrics["output_dtype"] == dtype_key
+    assert error.metrics["relative_rms_error"] == 1.0
+    assert error.tolerance == limits["float32" if dtype == torch.float64 else dtype_key]
+    assert check.report["failure"] == {"sample_index": 0, "output": "output", **error.metrics}

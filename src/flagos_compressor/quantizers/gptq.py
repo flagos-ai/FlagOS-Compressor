@@ -3,13 +3,15 @@
 The numerical flow intentionally follows AutoGPTQ's ``GPTQ.fasterquant``:
 running-normalized Hessian accumulation, optional descending activation order,
 static or dynamic groups, Cholesky-based error feedback, and ``g_idx`` recovery.
-The implementation is torch-only and does not depend on AutoGPTQ kernels.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 import math
+import os
 
 import torch
 
@@ -20,6 +22,12 @@ class GPTQResult:
     scales: torch.Tensor
     zeros: torch.Tensor
     g_idx: torch.Tensor
+
+
+def channel_int8_scales(weight: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    maximum = weight.float().abs().amax(dim=1, keepdim=True)
+    scales = torch.where(maximum > 0, maximum / 127, 1.0).to(dtype)
+    return scales.clamp_min(torch.finfo(dtype).tiny)
 
 
 def _find_params(
@@ -62,6 +70,122 @@ def _fake_quantize(
     return scale * (codes - zero)
 
 
+def _diagonal(work, factor, order, start, WIDTH: tl.constexpr):
+    lanes = tl.arange(0, WIDTH)
+    indices = start + lanes
+    offsets = indices[:, None] * order + indices[None, :]
+    valid = indices < order
+    tile = tl.load(work + offsets, valid[:, None] & valid[None, :], other=0.)
+    for column in range(WIDTH):
+        pivot_column = tl.sum(tl.where(lanes[None, :] == column, tile, 0.), 1)
+        pivot = tl.sum(tl.where(lanes == column, pivot_column, 0.), 0)
+        divisor = tl.sqrt(tl.where(start + column < order, pivot, 1.))
+        solved = tl.where(lanes >= column, pivot_column / divisor, 0.)
+        tl.store(factor + indices * order + start + column, solved,
+                 valid & (start + column < order))
+        tile -= solved[:, None] * solved[None, :]
+
+
+def _panel(work, factor, order, start, WIDTH: tl.constexpr):
+    lanes = tl.arange(0, WIDTH)
+    rows = start + (tl.program_id(0) + 1) * WIDTH + lanes
+    cols = start + lanes
+    offsets = rows[:, None] * order + cols[None, :]
+    tile = tl.load(work + offsets, rows[:, None] < order, other=0.)
+    for column in range(WIDTH):
+        current = tl.sum(tl.where(lanes[None, :] == column, tile, 0.), 1)
+        diagonal = tl.load(factor + cols * order + start + column)
+        pivot = tl.sum(tl.where(lanes == column, diagonal, 0.), 0)
+        solved = current / pivot
+        tl.store(factor + rows * order + start + column, solved, rows < order)
+        tile -= solved[:, None] * diagonal[None, :]
+
+
+def _update(work, factor, order, start, WIDTH: tl.constexpr):
+    row_block = tl.program_id(0)
+    col_block = tl.program_id(1)
+    if row_block >= col_block:
+        lanes = tl.arange(0, WIDTH)
+        rows = start + (row_block + 1) * WIDTH + lanes
+        cols = start + (col_block + 1) * WIDTH + lanes
+        panel_cols = start + lanes
+        left = tl.load(factor + rows[:, None] * order + panel_cols[None, :],
+                       rows[:, None] < order, other=0.)
+        right = tl.load(factor + cols[:, None] * order + panel_cols[None, :],
+                        cols[:, None] < order, other=0.)
+        offsets = rows[:, None] * order + cols[None, :]
+        valid = (rows[:, None] < order) & (cols[None, :] < order)
+        tile = tl.load(work + offsets, valid, other=0.)
+        tile -= tl.dot(left, tl.trans(right), input_precision="ieee")
+        tl.store(work + offsets, tile, valid)
+
+
+@lru_cache(maxsize=1)
+def _cholesky_kernels():
+    global tl
+    import triton
+    import triton.language as tl
+
+    panel = triton.autotune(
+        configs=[triton.Config({}, num_warps=4), triton.Config({}, num_warps=8)],
+        key=["order", "WIDTH"],
+    )(triton.jit(_panel))
+    return triton.jit(_diagonal), panel, triton.jit(_update)
+
+
+def triton_cholesky(matrix):
+    diagonal, panel, update = _cholesky_kernels()
+    if (matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]
+            or matrix.dtype != torch.float32 or not matrix.is_cuda):
+        raise ValueError("Expected a square FP32 matrix on a supported accelerator")
+    width = 32
+    order = matrix.size(0)
+    if order * order > 2**31 - 1:
+        raise ValueError("Matrix exceeds the 32-bit offset range")
+    with torch.cuda.device(matrix.device):
+        work = matrix.clone(memory_format=torch.contiguous_format)
+        factor = torch.zeros_like(work)
+        for start in range(0, order, width):
+            diagonal[(1,)](work, factor, order, start, width)
+            remaining = (order - start - 1) // width
+            if remaining > 0:
+                panel[(remaining,)](work, factor, order, start, width)
+                update[(remaining, remaining)](work, factor, order, start, width)
+        if not torch.isfinite(factor.diagonal()).all() or (factor.diagonal() <= 0).any():
+            raise torch.linalg.LinAlgError("Cholesky requires a positive-definite matrix")
+    return factor
+
+
+def cholesky_lower(matrix: torch.Tensor) -> torch.Tensor:
+    implementation = os.environ.get("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "auto")
+    if implementation not in {"auto", "default", "blocked", "triton"}:
+        raise ValueError(f"Unknown Cholesky implementation {implementation!r}")
+    if (
+        implementation != "default"
+        and matrix.is_cuda
+        and matrix.dtype == torch.float32
+        and torch.version.hip
+    ):
+        return triton_cholesky(matrix)
+    return torch.linalg.cholesky(matrix)
+
+
+@contextmanager
+def _hessian_fault_context(hessian: torch.Tensor, stage: str):
+    try:
+        yield
+    except RuntimeError as exc:
+        message = str(exc).casefold()
+        if "invalid address access" not in message and "kernel vmfault" not in message:
+            raise
+        implementation = os.environ.get("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "auto")
+        raise RuntimeError(
+            f"Device memory fault observed during GPTQ Hessian factorization ({stage}): "
+            f"device={hessian.device}, shape={tuple(hessian.shape)}, dtype={hessian.dtype}, "
+            f"implementation={implementation}: {exc}"
+        ) from exc
+
+
 def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
     """Return the upper factor U satisfying U.T @ U = inverse(hessian).
 
@@ -73,22 +197,23 @@ def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
     results need not be bitwise identical across devices or to the old method.
     """
     try:
-        factor = torch.linalg.cholesky(hessian.flip((-2, -1)))
+        with _hessian_fault_context(hessian, "Cholesky"):
+            factor = cholesky_lower(hessian.flip((-2, -1)))
     except torch.linalg.LinAlgError as exc:
         raise RuntimeError(
             "GPTQ Hessian is not positive definite; increase damp_percent or "
             "use more calibration samples"
         ) from exc
-    upper = factor.flip((-2, -1))
-    identity = torch.eye(hessian.shape[-1], dtype=hessian.dtype, device=hessian.device)
-    # Preserve unsupported-kernel and device errors instead of misdiagnosing
-    # them as a non-positive Hessian. Singular solves may return NaN/Inf.
-    result = torch.linalg.solve_triangular(upper, identity, upper=True)
-    if not torch.isfinite(result).all():
-        raise RuntimeError(
-            "GPTQ Hessian factor contains NaN or infinity; increase damp_percent "
-            "or use more calibration samples"
-        )
+    with _hessian_fault_context(hessian, "triangular solve"):
+        upper = factor.flip((-2, -1))
+        identity = torch.eye(hessian.shape[-1], dtype=hessian.dtype, device=hessian.device)
+        result = torch.linalg.solve_triangular(upper, identity, upper=True)
+    with _hessian_fault_context(hessian, "finite check"):
+        if not torch.isfinite(result).all():
+            raise RuntimeError(
+                "GPTQ Hessian factor contains NaN or infinity; increase damp_percent "
+                "or use more calibration samples"
+            )
     return result
 
 
@@ -140,15 +265,18 @@ class GPTQQuantizer:
         *,
         block_size: int = 128,
         damp_percent: float = 0.01,
-        group_size: int = -1,
+        group_size: int | None = -1,
         desc_act: bool = False,
         static_groups: bool = False,
+        scale_dtype: torch.dtype = torch.float32,
     ) -> GPTQResult:
+        """Use None for channel INT8 codes and -1 for one full-width native group."""
         if self.num_samples == 0:
             raise RuntimeError("GPTQ requires at least one calibration batch")
         if block_size <= 0 or not 0 < damp_percent < 1:
             raise ValueError("Invalid GPTQ block_size or damp_percent")
-        if group_size == -1:
+        channelwise = group_size is None
+        if channelwise or group_size == -1:
             group_size = self.columns
         if group_size <= 0 or self.columns % group_size:
             raise ValueError(
@@ -164,7 +292,15 @@ class GPTQQuantizer:
         static_params: list[tuple[torch.Tensor, torch.Tensor]] = []
         scale_parts: list[torch.Tensor] = []
         zero_parts: list[torch.Tensor] = []
-        if static_groups:
+        channel_scale = None
+        if channelwise:
+            if self.bits != 8 or not self.symmetric:
+                raise ValueError("Channel INT8 export requires symmetric 8-bit full-row scales")
+            channel_scale = channel_int8_scales(weight, scale_dtype)
+            scale_parts.append(channel_scale)
+            zero_parts.append(torch.zeros_like(channel_scale))
+            channel_scale = channel_scale.float().flatten()
+        elif static_groups:
             for start in range(0, self.columns, group_size):
                 params = _find_params(
                     weight[:, start : start + group_size],
@@ -187,7 +323,8 @@ class GPTQQuantizer:
         hessian[diagonal, diagonal] += damp
         hessian_inverse = _inverse_hessian_factor(hessian)
 
-        quantized = torch.zeros_like(weight)
+        output_dtype = torch.int8 if channel_scale is not None else weight.dtype
+        quantized = torch.empty_like(weight, dtype=output_dtype)
         current_params: tuple[torch.Tensor, torch.Tensor] | None = None
         for block_start in range(0, self.columns, block_size):
             block_end = min(block_start + block_size, self.columns)
@@ -202,27 +339,28 @@ class GPTQQuantizer:
                 column = block_weight[:, offset]
                 divisor = block_inverse[offset, offset]
 
-                if static_groups:
-                    original_index = int(permutation[column_index]) if desc_act else column_index
-                    current_params = static_params[original_index // group_size]
-                elif column_index % group_size == 0:
-                    current_params = _find_params(
-                        weight[:, column_index : column_index + group_size],
-                        bits=self.bits,
-                        symmetric=self.symmetric,
-                    )
-                    scale_parts.append(current_params[0])
-                    zero_parts.append(current_params[1])
-
-                assert current_params is not None
-                scale, zero = current_params
-                qcolumn = _fake_quantize(
-                    column.unsqueeze(1),
-                    scale,
-                    zero,
-                    bits=self.bits,
-                ).flatten()
-                quantized[:, column_index] = qcolumn
+                if channel_scale is not None:
+                    code = torch.round(column / channel_scale).clamp(-128, 127).to(torch.int8)
+                    quantized[:, column_index] = code
+                    qcolumn = code.float() * channel_scale
+                else:
+                    if static_groups:
+                        original_index = int(permutation[column_index]) if desc_act else column_index
+                        current_params = static_params[original_index // group_size]
+                    elif column_index % group_size == 0:
+                        current_params = _find_params(
+                            weight[:, column_index : column_index + group_size],
+                            bits=self.bits,
+                            symmetric=self.symmetric,
+                        )
+                        scale_parts.append(current_params[0])
+                        zero_parts.append(current_params[1])
+                    assert current_params is not None
+                    scale, zero = current_params
+                    qcolumn = _fake_quantize(
+                        column.unsqueeze(1), scale, zero, bits=self.bits
+                    ).flatten()
+                    quantized[:, column_index] = qcolumn
                 error = (column - qcolumn) / divisor
                 block_weight[:, offset:] -= error.unsqueeze(1).matmul(
                     block_inverse[offset, offset:].unsqueeze(0)
@@ -245,7 +383,9 @@ class GPTQQuantizer:
 
         scales = torch.cat(scale_parts, dim=1)
         zeros = torch.cat(zero_parts, dim=1)
-        result_weight = quantized.reshape(self.weight.shape).to(self.weight.dtype)
+        result_weight = quantized.reshape(self.weight.shape)
+        if channel_scale is None:
+            result_weight = result_weight.to(self.weight.dtype)
         return GPTQResult(
             weight=result_weight,
             scales=scales,

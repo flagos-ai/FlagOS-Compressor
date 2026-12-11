@@ -142,7 +142,7 @@ tensor-parallel configuration.
 Check all of the following in the target environment:
 
 - the inference framework version supports the declared `compressed-tensors`,
-  GPTQ, AWQ, or AutoRound format;
+  GPTQ, or AWQ format;
 - the loader supports the model architecture and exact tensor names;
 - the hardware has kernels for the selected W4A16, W8A16, W8A8, GPTQ, AWQ, or
   AutoRound path;
@@ -152,7 +152,7 @@ Check all of the following in the target environment:
   failure.
 
 For compressed-tensors output, review `quantization_manifest.json` and
-`quantization_report.json` when present. For native GPTQ or AutoRound, review
+`quantization_report.json` when present. For GPTQ A16 or AutoRound A16, review
 `quantize_config.json` and the native tensors. For native AWQ, review
 `quant_config.json` and the native tensors.
 
@@ -168,6 +168,21 @@ The `datasets` extra is required only for Hugging Face dataset names.
 not to Hugging Face dataset loading. Calibrated GPTQ, AWQ, and AutoRound
 execution requires an available backend and does not silently fall back to
 CPU.
+
+## GPTQ Cholesky on large Hessians
+
+On some HIP accelerators, native POTRF can report a device memory fault for
+large GPTQ Hessians. With `FLAGOS_COMPRESSOR_CHOLESKY_IMPL` unset or set to
+`auto`, GPTQ uses a lazy-loaded Triton Cholesky for FP32 Hessians on HIP.
+The `blocked` and `triton` settings use the same dispatch rule. Other
+devices and dtypes use PyTorch Cholesky. Set the variable to `default` to
+explicitly select PyTorch Cholesky.
+
+If Python receives `Invalid address access` or `KERNEL VMFault`, the
+exception identifies the stage where the fault surfaced (Cholesky,
+triangular solve, or finite check), the device, shape, dtype, and requested
+implementation. Device errors may surface asynchronously. A non-positive-
+definite Hessian has a separate diagnostic about damping and calibration.
 
 ## What to record
 

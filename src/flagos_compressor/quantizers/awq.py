@@ -27,7 +27,7 @@ def pseudo_quantize_awq(
     group_size: int = 128,
     zero_point: bool = True,
 ) -> AWQTensorResult:
-    """Match AutoAWQ ``pseudo_quantize_tensor`` for a 2D weight."""
+    """AWQ group-wise asymmetric fake quantization for a 2D weight."""
     if weight.dim() != 2:
         raise ValueError("AWQ requires a 2D weight")
     if bits not in (4, 8):
@@ -98,6 +98,7 @@ def search_awq_scale(
     *,
     kwargs: dict[str, Any] | None = None,
     group_size: int = 128,
+    bits: int = 4,
     zero_point: bool = True,
     duo_scaling: bool = True,
     n_grid: int = 20,
@@ -111,7 +112,7 @@ def search_awq_scale(
     schemes = (
         linear_schemes
         if linear_schemes is not None
-        else [(4, group_size, zero_point)] * len(linears)
+        else [(bits, group_size, zero_point)] * len(linears)
     )
     if len(schemes) != len(linears) or any(
         bits not in (4, 8) or group <= 0 or linear.in_features % group
@@ -196,12 +197,12 @@ def search_awq_clip(
     inputs: torch.Tensor,
     *,
     group_size: int = 128,
+    bits: int = 4,
     zero_point: bool = True,
     n_grid: int = 20,
     max_shrink: float = 0.5,
     sample_tokens: int = 512,
     output_chunk_size: int = 256,
-    bits: int = 4,
 ) -> torch.Tensor:
     """Return AutoAWQ per-output/per-group symmetric clipping maxima."""
     if weight.dim() != 2 or inputs.shape[-1] != weight.shape[1]:
@@ -253,12 +254,17 @@ def apply_awq_scale(
     previous: nn.Module,
     linears: Iterable[nn.Module],
     scales: torch.Tensor,
-) -> None:
-    """Apply AutoAWQ's algebraically equivalent scale transform."""
+    *,
+    power_of_two: bool = False,
+) -> torch.Tensor | None:
+    """Apply AWQ equalization and return retry scales when requested."""
     linears = list(linears)
     if not linears:
         raise ValueError("AWQ scaling requires at least one balance Linear")
+    input_device = scales.device
     scales = scales.to(linears[0].weight.device)
+    if power_of_two:
+        scales = scales.log2().round().exp2()
     if isinstance(previous, nn.Linear):
         previous.weight[-scales.numel() :].div_(scales.view(-1, 1))
         if previous.bias is not None:
@@ -275,7 +281,15 @@ def apply_awq_scale(
             "qwen3next",
         )
         if any(token in class_name for token in zero_centered_families):
-            previous.weight.add_(1).div_(scales).sub_(1)
+            if power_of_two:
+                weight = previous.weight
+                target = (1 + weight.float()) / scales
+                stored = (target - 1).to(weight.dtype)
+                exact = 1 + stored.float() == target
+                scales = torch.where(exact, scales, 1)
+                weight.copy_(torch.where(exact & (scales != 1), stored, weight))
+            else:
+                previous.weight.add_(1).div_(scales).sub_(1)
         else:
             previous.weight.div_(scales)
         if getattr(previous, "bias", None) is not None:
@@ -290,6 +304,9 @@ def apply_awq_scale(
                 "AWQ balance weight must be 2D with input features matching scales"
             )
         linear.weight.mul_(scales.view(1, -1))
+    if power_of_two:
+        return scales.to(input_device)
+    return None
 
 
 def should_skip_awq_clip(module_name: str) -> bool:

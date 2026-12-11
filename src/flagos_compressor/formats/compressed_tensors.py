@@ -208,6 +208,13 @@ class CompressedTensorsW8A8ChannelwiseFormat(WeightFormat):
             ),
             context=context,
         )
+        return self.from_quantized(tensor_name, int8_values, scales)
+
+    @staticmethod
+    def from_quantized(
+        tensor_name: str, int8_values: torch.Tensor, scales: torch.Tensor
+    ) -> ArtifactResult:
+        """Serialize channel codes and scales produced by the quantizer."""
         names = int_quantized_tensor_names(tensor_name)
         return ArtifactResult(
             tensors={

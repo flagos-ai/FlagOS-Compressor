@@ -489,6 +489,9 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
             "apply_clip",
             "n_grid",
             "max_chunk_memory",
+            "scale_retry",
+            "identity_fallback",
+            "mapping_scope",
         },
     )
 
@@ -505,6 +508,9 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
         max_chunk_memory=int(
             value("awq_max_chunk_memory", "max_chunk_memory", 1024 * 1024 * 1024)
         ),
+        scale_retry=str(value("awq_scale_retry", "scale_retry", "none")),
+        identity_fallback=value("awq_identity_fallback", "identity_fallback", False),
+        mapping_scope=str(value("awq_mapping_scope", "mapping_scope", "all")),
     )
 
 

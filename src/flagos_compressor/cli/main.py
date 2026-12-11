@@ -159,6 +159,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
     )
     quantize.add_argument("--awq-n-grid", type=int)
+    quantize.add_argument("--awq-scale-retry", choices=["none", "power_of_two"])
+    quantize.add_argument(
+        "--awq-identity-fallback",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+    )
+    quantize.add_argument("--awq-mapping-scope", choices=["all", "expert_local"])
     quantize.add_argument("--awq-max-chunk-memory", type=int)
     quantize.add_argument("--autoround-iters", type=int)
     quantize.add_argument(
@@ -182,6 +189,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     quantize.add_argument("--dry-run", action="store_true")
     _add_backend_args(quantize)
+    quantize.add_argument(
+        "--strict-backend", dest="fallback_policy", action="store_const",
+        const="error", default="warn",
+        help="Fail if a backend operation would fall back to CPU.",
+    )
 
     inspect = subparsers.add_parser("inspect", help="Inspect formats and selectable weight groups.")
     inspect.add_argument("--input", required=True)

@@ -1,0 +1,19 @@
+version: 2
+method: autoround
+format: compressed-tensors
+bits: 8
+activation_bits: 8
+strategy: channel
+select:
+  - linear
+calibration:
+  data: /path/to/calibration.jsonl
+  samples: 128
+  sequence_length: 512
+  seed: 42
+  text_column: text
+autoround:
+  iters: 200
+  batch_size: 8
+  enable_minmax_tuning: true
+  enable_quantized_input: true
