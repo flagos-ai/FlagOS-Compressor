@@ -7,27 +7,17 @@ The output directory must be new and retains every case result and failure log.
 
 import argparse
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 
+import flagos_compressor_runtime as runtime
+from flagos_compressor_runtime.release import required_cases
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def required_cases(matrix):
-    cases = matrix["cases"]
-    if not cases or len({case["id"] for case in cases}) != len(cases):
-        raise ValueError("Release matrix must have unique, nonempty cases")
-    required = []
-    for case in cases:
-        required.append((case["id"], "npu"))
-        if case["model"].startswith("Qwen3.6"):
-            required.append((case["id"], "cuda"))
-    return required
 
 
 def native_platform(manifest_path, manifest, platform, evidence_hashes):
@@ -83,12 +73,7 @@ def assess_matrix(matrix_path, policy_path, manifests, output_dir):
     output_dir = output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=False)
     assessor = Path(__file__).with_name("assess_release_case.py")
-    package = importlib.util.find_spec("flagos_compressor_runtime")
-    if package is None:
-        raise ValueError(
-            "Install the runtime package or set PYTHONPATH to its src directory"
-        )
-    sources = [Path(__file__), assessor, *Path(package.origin).parent.glob("*.py")]
+    sources = [Path(__file__), assessor, *Path(runtime.__file__).parent.glob("*.py")]
     source_hashes = {str(path.resolve()): digest(path) for path in sources}
     result = dict(
         schema_version=1,

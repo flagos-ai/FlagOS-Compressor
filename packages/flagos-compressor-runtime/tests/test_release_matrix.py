@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -32,7 +34,7 @@ def write(path, value):
     return path
 
 
-def fixture(tmp_path):
+def fixture(tmp_path, *, model="Qwen3.6-fixture"):
     """Small synthetic evidence exercises the real per-case assessor subprocess."""
     artifact, base_perf, quant_perf, audit = comparison_evidence()
     for report in (base_perf, quant_perf):
@@ -47,7 +49,9 @@ def fixture(tmp_path):
         dataset_sha256=dataset_sha, choice_token_ids=[1, 2, 3, 4], concurrency=4
     )
     accuracy_policy.update(
-        prepared_dataset_sha256=dataset_sha, qwen36_choice_token_ids=[1, 2, 3, 4]
+        prepared_dataset_sha256=dataset_sha,
+        qwen36_choice_token_ids=[1, 2, 3, 4],
+        deepseek_choice_token_ids=[1, 2, 3, 4],
     )
     policy = dict(
         accuracy=accuracy_policy,
@@ -59,15 +63,14 @@ def fixture(tmp_path):
         ),
     )
     matrix = dict(
+        platforms=["npu", "cuda"],
         executor=dict(
             tensor_parallel_size=2,
             max_model_len=4096,
             mode="eager",
             kv_cache_memory_bytes=500,
         ),
-        cases=[
-            dict(id="qwen-fixture", model="Qwen3.6-fixture", algorithm="gptq", bits=4)
-        ],
+        cases=[dict(id="fixture", model=model, algorithm="gptq", bits=4)],
     )
     write(tmp_path / "matrix.json", matrix)
     write(tmp_path / "policy.json", policy)
@@ -130,7 +133,7 @@ def fixture(tmp_path):
             write(
                 tmp_path / (platform + "-manifest.json"),
                 dict(
-                    case="qwen-fixture",
+                    case="fixture",
                     platform=platform,
                     matrix="matrix.json",
                     policy="policy.json",
@@ -155,21 +158,55 @@ def run(tmp_path, manifests, name="result"):
     )
 
 
-def test_current_release_requires_all_19_hardware_cases():
+def test_current_release_requires_all_20_hardware_cases():
     required = command.required_cases(
         json.loads((PACKAGE / "release-matrix.json").read_text())
     )
-    assert len(required) == 19
+    assert len(set(required)) == len(required) == 20
     assert sum(platform == "npu" for _, platform in required) == 10
-    assert sum(platform == "cuda" for _, platform in required) == 9
+    assert sum(platform == "cuda" for _, platform in required) == 10
     assert ("deepseek-v4-flash-gptq-mixed", "npu") in required
-    assert ("deepseek-v4-flash-gptq-mixed", "cuda") not in required
+    assert ("deepseek-v4-flash-gptq-mixed", "cuda") in required
 
 
-def test_real_case_reassessment_accounts_for_missing_hardware(tmp_path):
-    manifests = fixture(tmp_path)
+@pytest.mark.parametrize("platforms", [None, [], ["npu", "npu"], ["other"], "cuda"])
+def test_release_requires_a_nonempty_list_of_unique_supported_platforms(platforms):
+    with pytest.raises(ValueError, match="platform"):
+        command.required_cases(dict(cases=[dict(id="fixture")], platforms=platforms))
+
+
+def test_required_cases_follow_the_declared_platforms():
+    matrix = dict(cases=[dict(id="one"), dict(id="two")], platforms=["cuda"])
+    assert command.required_cases(matrix) == [("one", "cuda"), ("two", "cuda")]
+
+
+def test_case_assessor_rejects_a_platform_excluded_by_the_matrix(tmp_path):
+    _, cuda = fixture(tmp_path)
+    path = tmp_path / "matrix.json"
+    write(path, {**json.loads(path.read_text()), "platforms": ["npu"]})
+    result = subprocess.run(
+        [
+            sys.executable,
+            PACKAGE / "scripts/assess_release_case.py",
+            "--manifest",
+            cuda,
+            "--output",
+            tmp_path / "report.json",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "outside the current release matrix" in result.stderr
+
+
+@pytest.mark.parametrize("model", ["Qwen3.6-fixture", "DeepSeek-V4-Flash"])
+def test_real_case_reassessment_requires_cuda_on_both_models(tmp_path, model):
+    manifests = fixture(tmp_path, model=model)
     result = run(tmp_path, manifests[:1])
     assert result["counts"] == dict(passed=1, failed=0, error=0, missing=1)
+    assert result["cases"][1]["platform"] == "cuda"
+    assert result["cases"][1]["status"] == "missing"
     assert not result["release_pass"]
     result = run(tmp_path, manifests, "complete")
     assert result["release_pass"]

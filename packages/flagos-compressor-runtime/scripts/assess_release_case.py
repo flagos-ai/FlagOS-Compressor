@@ -12,6 +12,7 @@ from pathlib import Path
 
 from flagos_compressor_runtime.release import (
     assess_profiles,
+    required_cases,
     validate_accuracy,
     validate_execution,
 )
@@ -39,14 +40,11 @@ def main():
 
     policy = read(manifest["policy"])
     matrix = read(manifest["matrix"])
-    cases = {c["id"]: c for c in matrix["cases"]}
-    case = cases[manifest["case"]]
-    executor = {**matrix["executor"], **case.get("executor", {})}
     platform = manifest["platform"]
-    if platform not in ("npu", "cuda") or (
-        platform == "cuda" and not case["model"].startswith("Qwen3.6")
-    ):
+    if (manifest["case"], platform) not in required_cases(matrix):
         raise ValueError("Case/platform is outside the current release matrix")
+    case = next(c for c in matrix["cases"] if c["id"] == manifest["case"])
+    executor = {**matrix["executor"], **case.get("executor", {})}
     environment = read(manifest["environment"])
     if (
         environment.get("device_type") != platform

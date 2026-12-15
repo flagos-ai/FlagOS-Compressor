@@ -6,6 +6,22 @@ import re
 from .cli import assess
 
 
+def required_cases(matrix):
+    """Enumerate every case on each platform declared by the frozen matrix."""
+    cases = matrix["cases"]
+    if not cases or len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("Release matrix must have unique, nonempty cases")
+    platforms = matrix.get("platforms")
+    if (
+        not isinstance(platforms, list)
+        or not platforms
+        or any(platform not in ("npu", "cuda") for platform in platforms)
+        or len(set(platforms)) != len(platforms)
+    ):
+        raise ValueError("Release matrix requires unique, supported platforms")
+    return [(case["id"], platform) for case in cases for platform in platforms]
+
+
 def validate_scope_report(report, artifact, baseline_artifact):
     """Require the byte-bound result from compare_checkpoint_scope.py.
 
