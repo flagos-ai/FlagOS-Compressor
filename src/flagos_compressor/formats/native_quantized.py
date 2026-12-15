@@ -238,7 +238,7 @@ def _write_state_dict_shards(
     return split
 
 
-def prepare_gptq_w8a8_output(model_source, destination, *, original_source=None):
+def prepare_w8a8_output(model_source, destination, *, original_source=None):
     from flagos_compressor.core.executor import _prepare_output
 
 
@@ -254,7 +254,7 @@ def prepare_gptq_w8a8_output(model_source, destination, *, original_source=None)
     return checkpoint
 
 
-def save_gptq_w8a8(
+def save_w8a8(
     checkpoint: HfSafetensorsCheckpoint,
     destination: str | Path,
     model: nn.Module,
@@ -268,7 +268,7 @@ def save_gptq_w8a8(
     if not quantized:
         raise ValueError(f"{policy.method.upper()} W8A8 selectors did not match any Linear modules")
     output = Path(destination)
-    controls = policy.autoround if policy.method == "autoround" else policy.gptq
+    controls = getattr(policy, policy.method)
     plan = ExecutionPlan(metadata={"algorithm": {"name": policy.method, **asdict(controls)}})
     fmt = compressed_tensors_format(policy)
     for name, weight in model.named_parameters(remove_duplicate=False):
@@ -486,4 +486,4 @@ def save_native_quantized_model(
     )
 
 
-__all__ = ["prepare_gptq_w8a8_output", "save_gptq_w8a8", "save_native_quantized_model"]
+__all__ = ["prepare_w8a8_output", "save_w8a8", "save_native_quantized_model"]

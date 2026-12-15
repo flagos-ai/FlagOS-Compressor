@@ -13,26 +13,14 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from flagos_compressor.quantizers.w8a8 import fake_quantize_input, round_ste
+
 
 @dataclass(frozen=True)
 class AutoRoundResult:
     weight: torch.Tensor
     scales: torch.Tensor
     zeros: torch.Tensor
-
-
-def round_ste(value: torch.Tensor) -> torch.Tensor:
-    """Round in the forward pass and use an identity backward pass."""
-    return (torch.round(value) - value).detach() + value
-
-
-def fake_quantize_input(inputs: torch.Tensor) -> torch.Tensor:
-    """Dynamic symmetric INT8 QDQ along each token's feature dimension."""
-    values = inputs.float()
-    maximum = values.detach().abs().amax(dim=-1, keepdim=True)
-    scale = torch.where(maximum > 0, maximum / 127, 1.0)
-    codes = round_ste(values / scale).clamp(-128, 127)
-    return (codes * scale).to(inputs.dtype)
 
 
 def _grouped(weight: torch.Tensor, group_size: int) -> torch.Tensor:

@@ -146,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--awq-zero-point",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Use AWQ asymmetric W4 (default). Use --no-awq-zero-point for symmetric W4/W8 mixed checkpoints.",
+        help="Use AWQ zero points (default). Set --no-awq-zero-point for W8A8 or symmetric mixed weights.",
     )
     quantize.add_argument(
         "--awq-duo-scaling",

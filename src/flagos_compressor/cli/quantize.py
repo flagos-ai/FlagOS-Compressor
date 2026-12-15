@@ -48,8 +48,8 @@ def _run_calibrated(args, policy) -> None:
     )
     from flagos_compressor.calibration.runner import quantize_model_sequential
     from flagos_compressor.formats.native_quantized import (
-        prepare_gptq_w8a8_output,
-        save_gptq_w8a8,
+        prepare_w8a8_output,
+        save_w8a8,
         save_native_quantized_model,
     )
 
@@ -61,7 +61,7 @@ def _run_calibrated(args, policy) -> None:
     device = backend.device
     with _calibration_source(args.input, backend) as model_source:
         if policy.is_w8a8:
-            checkpoint = prepare_gptq_w8a8_output(model_source, args.output, original_source=args.input)
+            checkpoint = prepare_w8a8_output(model_source, args.output, original_source=args.input)
         model, tokenizer = load_transformers_model(
             model_source,
             trust_remote_code=policy.calibration.trust_remote_code,
@@ -100,9 +100,7 @@ def _run_calibrated(args, policy) -> None:
             report_path=Path(args.output) / "calibration_report.json",
         )
         if policy.is_w8a8:
-            save_gptq_w8a8(
-                checkpoint, args.output, model, quantized, policy, calibration_blocks=len(batches)
-            )
+            save_w8a8(checkpoint, args.output, model, quantized, policy, calibration_blocks=len(batches))
             logger.info("Done. %s W8A8 exported Linear modules: %d", policy.method.upper(), len(quantized))
             logger.info("Checkpoint format: %s", policy.format)
             return

@@ -11,6 +11,12 @@ from typing import Any
 import torch
 from torch import nn
 
+from flagos_compressor.quantizers.w8a8 import (
+    fake_quantize_input,
+    quantize_channel_int8,
+    quantized_linear_inputs,
+)
+
 
 @dataclass(frozen=True)
 class AWQTensorResult:
@@ -103,6 +109,7 @@ def search_awq_scale(
     duo_scaling: bool = True,
     n_grid: int = 20,
     max_chunk_memory: int = 1024 * 1024 * 1024,
+    channel_scale_dtype: torch.dtype | None = None,
     linear_schemes: list[tuple[int, int, bool]] | None = None,
 ) -> torch.Tensor:
     """Run AutoAWQ's output-MSE grid search for one scaling relationship."""
@@ -119,6 +126,11 @@ def search_awq_scale(
         for linear, (bits, group, _) in zip(linears, schemes)
     ):
         raise ValueError("AWQ scale search requires one valid scheme per Linear")
+    if channel_scale_dtype is not None and any(
+        bits != 8 or zero or group != linear.in_features
+        for linear, (bits, group, zero) in zip(linears, schemes)
+    ):
+        raise ValueError("AWQ W8A8 requires symmetric per-output-channel INT8 weights")
     kwargs = dict(kwargs or {})
     device = next(module.parameters()).device
     inputs = inputs.to(device)
@@ -149,9 +161,13 @@ def search_awq_scale(
     best_error = float("inf")
     best_scales: torch.Tensor | None = None
 
-    for grid_index in range(n_grid):
+    # Score the identity transform first so ties preserve the original weights.
+    first_index = -1 if channel_scale_dtype is not None else 0
+    for grid_index in range(first_index, n_grid):
         ratio = grid_index / n_grid
-        if duo_scaling:
+        if grid_index == -1:
+            scales = torch.ones_like(input_mean)
+        elif duo_scaling:
             scales = (
                 input_mean.pow(ratio) / (weight_mean.pow(1 - ratio) + 1e-4)
             ).clamp(min=1e-4)
@@ -168,16 +184,23 @@ def search_awq_scale(
                 # Match apply_awq_scale's in-place storage rounding before
                 # fake quantization, while retaining FP32 scale statistics.
                 scaled = (linear.weight.data * scale_view).to(linear.weight.dtype)
-                linear.weight.copy_(
-                    pseudo_quantize_awq(
+                if channel_scale_dtype is not None:
+                    codes, step = quantize_channel_int8(scaled, channel_scale_dtype)
+                    linear.weight.copy_(codes.float() * step.float())
+                else:
+                    rounded = pseudo_quantize_awq(
                         scaled,
                         bits=local_bits,
                         group_size=local_group,
                         zero_point=local_zero_point,
-                    ).weight
-                    / scale_view
-                )
-            candidate = forward()
+                    )
+                    linear.weight.copy_(rounded.weight / scale_view)
+            if channel_scale_dtype is not None:
+                # Replay the original module. Only mapped consumers see Q_a(X/S).
+                with quantized_linear_inputs(linears, scales):
+                    candidate = forward()
+            else:
+                candidate = forward()
             error = _mse_chunked(reference, candidate, max_chunk_memory)
             if error < best_error:
                 best_error = error
@@ -189,6 +212,40 @@ def search_awq_scale(
     if best_scales is None:
         raise RuntimeError("AWQ scale search found no finite candidate")
     return best_scales.cpu()
+
+
+@torch.no_grad()
+def search_w8a8_clip(
+    weight: torch.Tensor,
+    inputs: torch.Tensor,
+    *,
+    scale_dtype: torch.dtype,
+    n_grid: int,
+    sample_tokens: int = 512,
+    output_chunk_size: int = 256,
+) -> torch.Tensor:
+    """Score per-channel clipping against the floating output, including A8 error."""
+    features = inputs.reshape(-1, weight.shape[1])
+    stride = max(1, (len(features) + sample_tokens - 1) // sample_tokens)
+    features = features[::stride].to(weight.device)
+    rounded_inputs = fake_quantize_input(features)
+    results = []
+    for current in weight.split(output_chunk_size):
+        reference = features.matmul(current.T).float()
+        maximum = current.abs().amax(dim=1, keepdim=True)
+        best = maximum
+        minimum_error = torch.full_like(maximum, torch.inf, dtype=torch.float32)
+        for index in range(max(1, n_grid // 2)):
+            limit = maximum * (1 - index / n_grid)
+            codes, step = quantize_channel_int8(current.clamp(-limit, limit), scale_dtype)
+            rounded = (codes.float() * step.float()).to(weight.dtype)
+            output = rounded_inputs.matmul(rounded.T)
+            error = (output.float() - reference).square().mean(dim=0).view(-1, 1)
+            better = error < minimum_error
+            best = torch.where(better, limit, best)
+            minimum_error = torch.where(better, error, minimum_error)
+        results.append(best)
+    return torch.cat(results).unsqueeze(-1).cpu()
 
 
 @torch.no_grad()
@@ -319,6 +376,7 @@ __all__ = [
     "apply_awq_scale",
     "pseudo_quantize_awq",
     "search_awq_clip",
+    "search_w8a8_clip",
     "search_awq_scale",
     "should_skip_awq_clip",
 ]

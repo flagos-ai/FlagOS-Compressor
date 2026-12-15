@@ -7,7 +7,7 @@ from transformers import LlamaConfig, LlamaForCausalLM
 from flagos_compressor.calibration.runner import quantize_layer_gptq
 from flagos_compressor.core.policy import GPTQPolicy, QuantizationPolicy
 from flagos_compressor.core.validation import validate_artifact
-from flagos_compressor.formats.native_quantized import prepare_gptq_w8a8_output, save_gptq_w8a8
+from flagos_compressor.formats.native_quantized import prepare_w8a8_output, save_w8a8
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 
 
@@ -27,8 +27,8 @@ def test_export_calibrated_channel_codes(tmp_path):
         "model.layers.0.mlp", mlp, [((torch.randn(1, 8, 16).bfloat16(),), {})],
         policy, device=torch.device("cpu"),
     )
-    checkpoint = prepare_gptq_w8a8_output(source, output)
-    save_gptq_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
+    checkpoint = prepare_w8a8_output(source, output)
+    save_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
     validation = validate_artifact(output)
     assert validation["valid"], validation["errors"]
     assert validation["int8_tensors"] == 1
@@ -83,14 +83,14 @@ def test_channel_rtn_and_coverage_survive_export(tmp_path):
     (source / "config.json").write_text("{}")
     (source / "calibration_report.json").write_text("{}")
     save_file(model.state_dict(), source / "model.safetensors")
-    checkpoint = prepare_gptq_w8a8_output(source, output)
+    checkpoint = prepare_w8a8_output(source, output)
     assert (output / "_INCOMPLETE").is_file()
     assert not (output / "calibration_report.json").exists()
     result = quantize_model_sequential(
         [("layers.0", layer)], [((torch.randn(1, 6, 8),), {})], policy,
         device=torch.device("cpu"), report_path=output / "calibration_report.json",
     )
-    save_gptq_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
+    save_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
     coverage = json.loads((output / "calibration_report.json").read_text())
     assert coverage["effective_method"] == "gptq+rtn" and coverage["fallback_modules"] == 3
     checkpoint = HfSafetensorsCheckpoint(output)
@@ -102,4 +102,4 @@ def test_channel_rtn_and_coverage_survive_export(tmp_path):
             assert torch.equal(codes.float() * scales, model.get_submodule(name).weight)
     assert not (output / "_INCOMPLETE").exists()
     with pytest.raises(FileExistsError):
-        prepare_gptq_w8a8_output(source, output)
+        prepare_w8a8_output(source, output)

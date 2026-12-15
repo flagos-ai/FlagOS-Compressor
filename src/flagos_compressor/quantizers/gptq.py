@@ -15,6 +15,8 @@ import os
 
 import torch
 
+from flagos_compressor.quantizers.w8a8 import channel_int8_scales
+
 
 @dataclass(frozen=True)
 class GPTQResult:
@@ -22,12 +24,6 @@ class GPTQResult:
     scales: torch.Tensor
     zeros: torch.Tensor
     g_idx: torch.Tensor
-
-
-def channel_int8_scales(weight: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
-    maximum = weight.float().abs().amax(dim=1, keepdim=True)
-    scales = torch.where(maximum > 0, maximum / 127, 1.0).to(dtype)
-    return scales.clamp_min(torch.finfo(dtype).tiny)
 
 
 def _find_params(

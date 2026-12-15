@@ -62,7 +62,7 @@ class GPTQPolicy:
 
 @dataclass(frozen=True)
 class AWQPolicy:
-    """AutoAWQ-compatible W4A16 GEMM controls."""
+    """AWQ scaling, clipping, and weight packing controls."""
 
     zero_point: bool = True
     version: str = "gemm"
@@ -318,16 +318,16 @@ class QuantizationPolicy:
                 raise ValueError(
                     "Selector-local rules cannot be combined with legacy selections"
                 )
-        expected_format = {
-            "mse": "compressed-tensors",
-            "gptq": "compressed-tensors" if self.is_w8a8 else "gptq",
-            "awq": "gptq" if self.target_scheme_rules else "awq",
-            "autoround": "compressed-tensors" if self.is_w8a8 else "gptq",
-        }[self.method]
+        if self.is_w8a8 or self.method == "mse":
+            expected_format = "compressed-tensors"
+        elif self.method == "awq" and not self.target_scheme_rules:
+            expected_format = "awq"
+        else:
+            expected_format = "gptq"
         if self.format is None:
             object.__setattr__(self, "format", expected_format)
         elif self.format != expected_format and not (
-            self.method == "awq" and self.format == "gptq"
+            self.method == "awq" and not self.is_w8a8 and self.format == "gptq"
         ):
             raise ValueError(
                 f"method={self.method!r} requires format={expected_format!r}"
@@ -336,10 +336,12 @@ class QuantizationPolicy:
             raise ValueError("num_bits must be 4 or 8")
         if self.activation_num_bits not in (8, 16):
             raise ValueError("activation_num_bits must be 8 or 16")
-        calibrated_channel = self.method in {"gptq", "autoround"} and self.is_w8a8
+        calibrated_channel = self.method != "mse" and self.is_w8a8
         if calibrated_channel and self.target_scheme_rules:
             raise ValueError(f"{self.method.upper()} W8A8 uses a homogeneous channel policy")
-        if calibrated_channel and not self.gptq.symmetric:
+        if self.method == "awq" and self.is_w8a8 and self.awq.zero_point:
+            raise ValueError("AWQ W8A8 requires awq.zero_point=false")
+        if calibrated_channel and self.method != "awq" and not self.gptq.symmetric:
             raise ValueError(f"{self.method.upper()} W8A8 requires symmetric weights")
         if self.method in {"gptq", "awq", "autoround"} and self.activation_num_bits != 16 and not calibrated_channel:
             raise ValueError(f"{self.method.upper()} currently supports weight-only A16")
