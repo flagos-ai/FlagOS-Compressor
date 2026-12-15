@@ -3,6 +3,7 @@
 import math
 import re
 
+from .audit import NATIVE_KERNELS
 from .cli import assess
 
 
@@ -15,7 +16,7 @@ def required_cases(matrix):
     if (
         not isinstance(platforms, list)
         or not platforms
-        or any(platform not in ("npu", "cuda") for platform in platforms)
+        or any(not isinstance(p, str) or p not in NATIVE_KERNELS for p in platforms)
         or len(set(platforms)) != len(platforms)
     ):
         raise ValueError("Release matrix requires unique, supported platforms")

@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import flagos_compressor_runtime as runtime
+from flagos_compressor_runtime.audit import NATIVE_KERNELS
 from flagos_compressor_runtime.release import required_cases
 
 
@@ -21,15 +22,7 @@ def digest(path):
 
 
 def native_platform(manifest_path, manifest, platform, evidence_hashes):
-    allowed = {
-        "cuda": {"marlin_gemm", "moe_wna16_marlin_gemm"},
-        "npu": {
-            "npu_weight_quant_batchmatmul",
-            "npu_weight_quant_batchmatmul_per_expert",
-            "npu_grouped_matmul_int4",
-            "npu_grouped_matmul_int8_k_groups",
-        },
-    }[platform]
+    allowed = NATIVE_KERNELS[platform]
     kernels = set()
     for path in (manifest_path.parent / manifest["audit_dir"]).glob("runtime-*.jsonl"):
         raw = path.read_bytes()

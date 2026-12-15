@@ -4,7 +4,30 @@ import pytest
 from flagos_compressor_runtime.cli import assess
 
 
-def evidence():
+def native_events(modules, tp):
+    events = [{"event": "artifact", "artifact_sha256": "candidate"}]
+    for pid in range(1, tp + 1):
+        for module in modules:
+            path = dict(
+                pid=pid,
+                module=module["name"],
+                bits=module["bits"],
+                kernel="npu_weight_quant_batchmatmul",
+            )
+            events.append(
+                dict(
+                    path,
+                    event="loaded",
+                    source_modules=[module["name"]],
+                    float_weight_resident=False,
+                    resident_bytes=100,
+                )
+            )
+            events.append(dict(path, event="executed"))
+    return events
+
+
+def evidence(tp=1):
     artifact = {
         "artifact_sha256": "candidate",
         "calibration": {"verified": True},
@@ -23,6 +46,7 @@ def evidence():
         "output_tokens_per_second": 10,
         "p50_latency_s": 2,
         "serving_ok": True,
+        "run_config": {"tensor_parallel_size": tp},
     }
     candidate = {
         **baseline,
@@ -31,18 +55,7 @@ def evidence():
         "output_tokens_per_second": 12,
         "p50_latency_s": 1.8,
     }
-    audit = [
-        {"event": "artifact", "artifact_sha256": "candidate"},
-        {
-            "event": "loaded",
-            "pid": 1,
-            "module": "a",
-            "source_modules": ["a"],
-            "float_weight_resident": False,
-            "resident_bytes": 100,
-        },
-        {"event": "executed", "pid": 1, "module": "a"},
-    ]
+    audit = native_events(artifact["modules"], tp)
     return artifact, baseline, candidate, audit
 
 
@@ -131,7 +144,7 @@ def test_file_compression_uses_actual_baseline_not_alias_inflated_estimate():
 
 
 def comparison_evidence():
-    items = evidence()
+    items = evidence(tp=2)
     for report in items[1:3]:
         report.update(p50_ttft_s=0.5, p95_ttft_s=0.7, p95_latency_s=3.0,
                       peak_device_memory_bytes=1000,
@@ -143,6 +156,14 @@ def comparison_evidence():
 
 def compare(items):
     return evaluate(items, performance_mode="comparison", speedup=None, latency=None)
+
+
+@pytest.mark.parametrize("tp", [0, -1, False, True, 2.0, "2", None])
+def test_invalid_tp_cannot_qualify_native_execution(tp):
+    items = comparison_evidence()
+    for report in items[1:3]:
+        report["run_config"]["tensor_parallel_size"] = tp
+    assert not compare(items)["gates"]["native_performance"]["native_execution_verified"]
 
 
 def test_explicit_comparison_mode_records_regression_without_inventing_slo():
@@ -185,7 +206,7 @@ def test_comparison_mode_rejects_invalid_metrics(value):
 
 
 def test_separate_accuracy_and_performance_reports_are_bound_to_same_weights():
-    items = evidence()
+    items = evidence(tp=2)
     perf = comparison_evidence()[1:3]
     for report in perf:
         report.update(dataset_sha256="performance-data", concurrency=4, fixed_output_tokens=True)
@@ -217,7 +238,7 @@ def mixed_evidence():
         {"name": "a", "bits": 8, "k": 128, "n": 32},
         {"name": "b", "bits": 4, "k": 128, "n": 32}], float_modules=["norm"])
     baseline["scored_samples"] = candidate["scored_samples"] = 100
-    audit[1]["source_modules"] = ["a", "b"]
+    audit[:] = native_events(artifact["modules"], tp=2)
     review = {"artifact_sha256": "candidate", "baseline_artifact_sha256": "baseline",
               "selected_bitwidths": {"a": 8, "b": 4}, "retained_float_modules": ["norm"],
               "decision": "pass", "rationale": "Measured group sensitivity explains attention W8 and expert W4.",
@@ -265,11 +286,16 @@ def test_mixed_anomalies_require_explanation_and_cannot_hide_unresolved_issues()
 @pytest.mark.parametrize("defect", ["wrong_weights", "wrong_bits", "test_set_tuning", "missing_reference", "no_sensitivity"])
 def test_mixed_review_rejects_missing_or_mismatched_evidence(defect):
     items, review = mixed_evidence()
-    if defect == "wrong_weights": review["artifact_sha256"] = "other"
-    elif defect == "wrong_bits": review["selected_bitwidths"]["a"] = 4
-    elif defect == "test_set_tuning": review["sensitivity"]["dataset_sha256"] = "data"
-    elif defect == "missing_reference": del review["references"]["uniform_INT8"]
-    else: review["sensitivity"]["observations"] = []
+    if defect == "wrong_weights":
+        review["artifact_sha256"] = "other"
+    elif defect == "wrong_bits":
+        review["selected_bitwidths"]["a"] = 4
+    elif defect == "test_set_tuning":
+        review["sensitivity"]["dataset_sha256"] = "data"
+    elif defect == "missing_reference":
+        del review["references"]["uniform_INT8"]
+    else:
+        review["sensitivity"]["observations"] = []
     if defect in {"missing_reference", "no_sensitivity"}:
         assert not assess_mixed(items, review)["release_pass"]
     else:
@@ -311,3 +337,98 @@ def test_deepseek_mixed_only_scope_uses_measured_module_controls_and_file_accoun
     assert not assess_mixed(items, review, baseline_bytes=1000)["release_pass"]
     del review["accuracy_change_review"]
     assert not assess_mixed(items, review, baseline_bytes=20000)["release_pass"]
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "split_coverage",
+        "missing_module",
+        "extra_worker",
+        "invalid_pid",
+        "loaded_bits",
+        "executed_bits",
+        "executed_kernel",
+        "missing_kernel",
+        "extra_execution",
+        "duplicate_load",
+        "duplicate_execution",
+    ],
+)
+def test_mixed_native_evidence_is_checked_on_each_worker(defect):
+    items, review = mixed_evidence()
+    audit = items[3]
+    if defect == "split_coverage":
+        # The union still covers both modules, but neither worker is complete.
+        audit[:] = [
+            e
+            for e in audit
+            if (e.get("pid"), e.get("module")) not in {(1, "a"), (2, "b")}
+        ]
+    elif defect == "missing_module":
+        del audit[-2:]
+    elif defect == "extra_worker":
+        audit.extend({**e, "pid": 3} for e in audit[1:5])
+    elif defect == "invalid_pid":
+        for event in audit:
+            if event.get("pid") == 2:
+                event["pid"] = 0
+    elif defect == "loaded_bits":
+        # Both widths are still present, but assigned to the wrong source modules.
+        for event in audit[-4:]:
+            event["bits"] = 8 if event["bits"] == 4 else 4
+    elif defect == "executed_bits":
+        audit[-1]["bits"] = 8
+    elif defect == "executed_kernel":
+        audit[-1]["kernel"] = "npu_weight_quant_batchmatmul_per_expert"
+    elif defect == "missing_kernel":
+        del audit[-1]["kernel"]
+        del audit[-2]["kernel"]
+    elif defect == "extra_execution":
+        audit.append({**audit[-1], "module": "unloaded"})
+    elif defect == "duplicate_load":
+        audit.insert(1, {**audit[1], "bits": 4})
+    else:
+        audit.insert(2, {**audit[2], "bits": 4})
+    result = assess_mixed(items, review)
+    assert not result["release_pass"]
+    assert result["gates"]["deployment"]["status"] == "fail"
+    assert result["gates"]["native_performance"]["status"] == "fail"
+
+
+def test_separate_performance_evidence_cannot_reduce_the_expected_worker_count():
+    items = comparison_evidence()
+    perf = copy.deepcopy(items[1:3])
+    for report in perf:
+        report["run_config"]["tensor_parallel_size"] = 1
+    items[3][:] = native_events(items[0]["modules"], tp=1)
+    result = assess(
+        *items,
+        baseline_artifact=dict(artifact_sha256="baseline", safetensors_file_bytes=1000),
+        performance_mode="comparison",
+        baseline_performance=perf[0],
+        candidate_performance=perf[1],
+    )
+    assert not result["release_pass"]
+    assert "TP sizes disagree" in result["gates"]["deployment"]["native_execution_error"]
+
+
+def test_undeclared_worker_count_cannot_be_inferred_from_partial_evidence():
+    items = evidence()
+    for report in items[1:3]:
+        del report["run_config"]
+    result = evaluate(items)
+    assert not result["release_pass"]
+    assert (
+        "tensor_parallel_size"
+        in result["gates"]["deployment"]["native_execution_error"]
+    )
+
+
+def test_fused_module_covers_multiple_same_width_sources_per_worker():
+    items = comparison_evidence()
+    items[0]["modules"].append(dict(name="b", bits=4))
+    for event in items[3]:
+        if event["event"] == "loaded":
+            event["source_modules"].append("b")
+    assert compare(items)["release_pass"]

@@ -15,6 +15,7 @@ import urllib.request
 import zipfile
 from contextlib import nullcontext
 
+from .audit import validate_native_modules
 from .contract import checkpoint_identity, inspect_checkpoint
 from .comparison_controls import validate_driver_versions
 from .execution_profile import matching_execution_profiles, validate_runtime_evidence
@@ -398,18 +399,21 @@ def assess(
         e.get("artifact_sha256") != artifact["artifact_sha256"] for e in artifacts
     ):
         raise ValueError("Use a fresh audit directory for this artifact/run")
-    loaded = {(e["pid"], e["module"]): e for e in audit if e.get("event") == "loaded"}
-    executed = {(e["pid"], e["module"]) for e in audit if e.get("event") == "executed"}
-    native = (
-        bool(loaded)
-        and set(loaded) <= executed
-        and {n for event in loaded.values() for n in event.get("source_modules", [])}
-        == {module["name"] for module in artifact["modules"]}
-        and all(
-            e.get("float_weight_resident") is False and e.get("resident_bytes", 0) > 0
-            for e in loaded.values()
-        )
-    )
+    loaded = [e for e in audit if e.get("event") == "loaded"]
+    executed = [e for e in audit if e.get("event") == "executed"]
+    tp = perf_candidate.get("run_config", {}).get("tensor_parallel_size")
+    native_error = None
+    try:
+        accuracy_tp = candidate.get("run_config", {}).get("tensor_parallel_size")
+        if accuracy_tp is not None and (
+            type(accuracy_tp) is not int or accuracy_tp != tp
+        ):
+            raise ValueError("Candidate accuracy and performance TP sizes disagree")
+        validate_native_modules(artifact["modules"], loaded, executed, tp)
+    except ValueError as error:
+        # Preserve the failed gates and their reason in every profile report.
+        native_error = str(error)
+    native = native_error is None
     bits = {m["bits"] for m in artifact["modules"]}
     is_mixed = len(bits) > 1
     if mixed_review is not None and not is_mixed:
@@ -447,9 +451,12 @@ def assess(
         if performance_mode == "comparison" else None
     )
     if performance_mode == "comparison":
-        performance_status = (
-            "fail" if not native else "pass" if comparison["complete"] else "pending"
-        )
+        if tp is None:
+            performance_status = "pending"
+        elif not native:
+            performance_status = "fail"
+        else:
+            performance_status = "pass" if comparison["complete"] else "pending"
     elif min_speedup is None or max_latency_ratio is None:
         performance_status = "pending"
     else:
@@ -490,6 +497,7 @@ def assess(
                 if baseline.get("serving_ok") and candidate.get("serving_ok") and native
                 else "fail"
             ),
+            "native_execution_error": native_error,
             "loaded_runtime_modules": len(loaded),
             "executed_runtime_modules": len(executed),
         },
@@ -535,6 +543,11 @@ def main():
     bench.add_argument("--max-tokens", type=int, default=64)
     bench.add_argument("--timeout", type=float, default=1800)
     bench.add_argument("--concurrency", type=int, default=1)
+    bench.add_argument(
+        "--tensor-parallel-size",
+        type=int,
+        help="Record the serving TP size for native execution assessment",
+    )
     bench.add_argument("--samples-output", help="New JSONL journal; completed requests are flushed immediately")
     bench.add_argument("--choice-token-ids", type=int, nargs=4, metavar=("A", "B", "C", "D"),
                        help="Score four single-token answer continuations by first-step logprob; requires max-tokens=1")
@@ -566,7 +579,11 @@ def main():
     elif args.command == "doctor":
         result = doctor(args.fl_wheel)
     elif args.command == "evaluate":
+        if args.tensor_parallel_size is not None and args.tensor_parallel_size < 1:
+            parser.error("--tensor-parallel-size must be positive")
         result = benchmark(args)
+        if args.tensor_parallel_size is not None:
+            result["run_config"] = {"tensor_parallel_size": args.tensor_parallel_size}
     else:
         reports = [
             json.loads(Path(p).read_text())

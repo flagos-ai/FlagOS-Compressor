@@ -89,3 +89,38 @@ def test_choice_scoring_rejects_missing_or_invalid_scores(tmp_path, monkeypatch,
         ("data: " + json.dumps(event) + "\n\ndata: [DONE]\n").encode()))
     with pytest.raises(ValueError, match="choice logprobs"):
         benchmark(args)
+
+
+@pytest.mark.parametrize("tp", [0, 2])
+def test_evaluate_records_positive_tp_for_native_assessment(monkeypatch, capsys, tp):
+    from flagos_compressor_runtime import cli
+
+    monkeypatch.setattr(cli, "benchmark", lambda args: {"serving_ok": True})
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "runtime",
+            "evaluate",
+            "--url",
+            "http://localhost:1",
+            "--model",
+            "model",
+            "--artifact-sha256",
+            "identity",
+            "--dataset",
+            "data.jsonl",
+            "--tensor-parallel-size",
+            str(tp),
+        ],
+    )
+    if tp == 0:
+        with pytest.raises(SystemExit) as error:
+            cli.main()
+        assert error.value.code == 2
+        assert "must be positive" in capsys.readouterr().err
+    else:
+        cli.main()
+        assert (
+            json.loads(capsys.readouterr().out)["run_config"]["tensor_parallel_size"]
+            == tp
+        )

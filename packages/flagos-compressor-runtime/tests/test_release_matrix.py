@@ -213,6 +213,22 @@ def test_real_case_reassessment_requires_cuda_on_both_models(tmp_path, model):
     assert result["counts"] == dict(passed=2, failed=0, error=0, missing=0)
 
 
+def test_one_worker_cannot_pass_all_four_tp2_profiles(tmp_path):
+    manifests = fixture(tmp_path)
+    path = tmp_path / "npu-audit/runtime-fixture.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    path.write_text("".join(json.dumps(e) + "\n" for e in rows if e.get("pid") != 2))
+    result = run(tmp_path, manifests)
+    assert result["counts"] == dict(passed=1, failed=1, error=0, missing=0)
+    assert not result["release_pass"]
+    case = json.loads((tmp_path / "result" / result["cases"][0]["report"]).read_text())
+    assert not case["release_pass"]
+    assert len(case["profiles"]) == 4
+    for profile in case["profiles"].values():
+        assert profile["gates"]["deployment"]["status"] == "fail"
+        assert not profile["gates"]["native_performance"]["native_execution_verified"]
+
+
 @pytest.mark.parametrize(
     "defect", ["accuracy", "native", "missing_scope", "missing_raw"]
 )
@@ -356,7 +372,6 @@ def test_case_command_binds_host_profiles_and_both_runtime_audits(tmp_path, defe
         write(path, report)
     path = tmp_path / "npu-audit/runtime-fixture.jsonl"
     events = [json.loads(line) for line in path.read_text().splitlines()]
-    events += [{**e, "pid": 2} for e in events if e["event"] in ("loaded", "executed")]
     events += host_events([1, 2])
     path.write_text("".join(json.dumps(e) + "\n" for e in events))
     directory = tmp_path / "baseline-audit"

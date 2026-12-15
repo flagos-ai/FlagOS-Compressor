@@ -1,9 +1,9 @@
 """Frozen S1--S5 inference checks. Run in the API's Linux PID namespace.
 
 Prepare one input file per model and reuse its exact bytes on both platforms.
-This script uses the standard library except for tokenizer preparation. It does
-not alter the installed runtime. Native audit events describe the current
-service lifetime (including warmup), not per-request or all-expert coverage.
+The native checker uses the runtime audit module. Tokenizer preparation needs
+transformers. Audit events cover the service lifetime, including warmup, and
+cannot establish per-request or all-expert coverage.
 """
 
 import argparse
@@ -24,15 +24,6 @@ CHINESE = "请用一句话介绍北京。"
 ENGLISH = "Write one sentence about the ocean."
 DECODE = "The capital of France is"
 LONG_TEXT = "这是一段用于验证长输入推理的测试文本。"
-KERNELS = {
-    "npu": {
-        "npu_weight_quant_batchmatmul",
-        "npu_weight_quant_batchmatmul_per_expert",
-        "npu_grouped_matmul_int4",
-        "npu_grouped_matmul_int8_k_groups",
-    },
-    "cuda": {"marlin_gemm", "moe_wna16_marlin_gemm"},
-}
 
 
 def require(condition, message):
@@ -190,22 +181,23 @@ def native_audit(
     is_descendant=descendant,
     require_execution=True,
 ):
+    from flagos_compressor_runtime import audit
+
     require(
         {e["artifact_sha256"] for e in events if e["event"] == "artifact"}
         == {artifact["artifact_sha256"]},
         "Wrong or missing audit artifact identity",
     )
-    expected = {m["name"]: m["bits"] for m in artifact["modules"]}
-    require(
-        expected and set(expected.values()) <= {4, 8}, "Invalid artifact bit widths"
+    loaded = [e for e in events if e["event"] == "loaded"]
+    executed = [e for e in events if e["event"] == "executed"]
+    worker_pids = audit.validate_native_modules(
+        artifact["modules"],
+        loaded,
+        executed,
+        tp,
+        platform=platform,
+        require_execution=require_execution,
     )
-    loaded = {(e["pid"], e["module"]): e for e in events if e["event"] == "loaded"}
-    executed = {(e["pid"], e["module"]): e for e in events if e["event"] == "executed"}
-    require(loaded, "Missing packed weight loading evidence")
-    if require_execution:
-        require(set(loaded) == set(executed), "Incomplete native wrapper execution")
-    worker_pids = {p for p, _ in loaded}
-    require(len(worker_pids) == tp, "Native worker count differs from TP")
     bound_pids = worker_pids | {e["pid"] for e in events if e["event"] == "artifact"}
     identities = {}
     # Reject stale/reused PID events and workers outside this API's process tree.
@@ -220,42 +212,14 @@ def native_audit(
             "Audit predates the current process",
         )
         identities[str(pid)] = ident
-    for pid in worker_pids:
-        rows = [e for (p, _), e in loaded.items() if p == pid]
-        require(
-            {n for e in rows for n in e["source_modules"]} == set(expected),
-            "Incomplete source module loading on a TP worker",
-        )
-        require(
-            {e["bits"] for e in rows} == set(expected.values()),
-            "Missing mixed bit-width execution on a TP worker",
-        )
-    for key, event in loaded.items():
-        require(event["kernel"] in KERNELS[platform], "Unqualified native kernel")
-        require(
-            event.get("float_weight_resident") is False and event["resident_bytes"] > 0,
-            "Missing packed resident weight evidence",
-        )
-        require(
-            event["source_modules"]
-            and all(expected[n] == event["bits"] for n in event["source_modules"]),
-            "Loaded bit width differs from artifact",
-        )
-        if key in executed:
-            require(
-                executed[key]["bits"] == event["bits"]
-                and executed[key]["kernel"] == event["kernel"],
-                "Execution path changed",
-            )
-    moe = [
-        e for e in loaded.values() if any(".experts." in n for n in e["source_modules"])
-    ]
+    moe = [e for e in loaded if any(".experts." in n for n in e["source_modules"])]
     return dict(
+        audit_validator_sha256=sha(audit.__file__),
         loaded_runtime_modules=len(loaded),
         executed_runtime_modules=len(executed),
-        selected_source_modules=len(expected),
-        bits=sorted(set(expected.values())),
-        kernels=sorted({e["kernel"] for e in loaded.values()}),
+        selected_source_modules=len(artifact["modules"]),
+        bits=sorted({e["bits"] for e in loaded}),
+        kernels=sorted({e["kernel"] for e in loaded}),
         moe_runtime_modules=len(moe),
         all_experts_execution_proven=False,
         execution_scope="current service lifetime, including warmup; routed expert paths only",
@@ -457,4 +421,8 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys
+
+    # Use the matching checker from this checkout even on a clean serving host.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     raise SystemExit(main())

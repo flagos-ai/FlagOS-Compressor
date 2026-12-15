@@ -1,4 +1,3 @@
-import copy
 import importlib.util
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -197,3 +196,21 @@ def test_rejects_unbound_or_incomplete_native_evidence(fault):
         events = [e for e in events if e["pid"] != 12]
     with pytest.raises(ValueError):
         verify(events, artifact, **extra)
+
+
+def test_pre_request_audit_allows_loading_before_execution_only():
+    artifact, events = audit_fixture()
+    events = [e for e in events if e["event"] != "executed"]
+    result = verify(events, artifact, require_execution=False)
+    assert result["loaded_runtime_modules"] == 4
+    assert result["executed_runtime_modules"] == 0
+    with pytest.raises(ValueError, match="Incomplete native"):
+        verify(events, artifact)
+
+
+def test_archived_smoke_reassessment_recognizes_the_current_runner(monkeypatch):
+    runner = Path(smoke.__file__)
+    monkeypatch.syspath_prepend(str(runner.parent))
+    import reassess_smoke_log
+
+    assert smoke.sha(runner) in reassess_smoke_log.CORRECTED_RUNNERS

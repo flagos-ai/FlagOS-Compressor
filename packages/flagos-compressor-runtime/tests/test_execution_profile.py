@@ -48,8 +48,6 @@ def evidence():
     artifact, baseline, candidate, audit = comparison_evidence()
     for report in (baseline, candidate):
         report["choice_journal_metadata"] = dict(execution_profile=profile())
-    # Both TP ranks must load and execute the selected packed module.
-    audit += [{**audit[1], "pid": 2}, {**audit[2], "pid": 2}]
     audit += host_events([1, 2])
     performance = copy.deepcopy([baseline, candidate])
     for report in performance:
