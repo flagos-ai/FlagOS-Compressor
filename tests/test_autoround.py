@@ -99,3 +99,33 @@ def test_autoround_evaluates_state_after_final_optimizer_step(monkeypatch):
     )
 
     assert calls == [True, True, False]
+
+
+def test_w8a8_replay_matches_exported_weight_and_token_scales():
+    torch.manual_seed(23)
+    block = torch.nn.Sequential(torch.nn.Linear(7, 5, bias=False))
+    x = torch.randn(2, 3, 7)
+    x[0, 0].zero_()
+    x[1].mul_(37)
+    reference = block(x).detach()
+    policy = QuantizationPolicy(
+        method="autoround", num_bits=8, activation_num_bits=8, strategy="channel",
+        scale_dtype="bf16", include_names=(r"\.0\.weight$",),
+        autoround=AutoRoundPolicy(iters=2, batch_size=1),
+    )
+    samples = [((x,), {})]
+    results, fp, replay = calibration_runner.quantize_layer_autoround(
+        "block", block, samples, samples, policy, device=torch.device("cpu")
+    )
+    packed = results["block.0"].packed
+    assert packed.weight.dtype == torch.int8
+    assert packed.weight_scale.dtype == torch.bfloat16
+    assert packed.weight_scale.shape == (5, 1)
+    assert (packed.weight_scale > 0).all()
+    scale = x.abs().amax(dim=-1, keepdim=True) / 127
+    scale[scale == 0] = 1
+    weight = packed.weight.float() * packed.weight_scale.float()
+    expected = torch.nn.functional.linear((x / scale).round() * scale, weight)
+    torch.testing.assert_close(fp[0][0][0], reference)
+    torch.testing.assert_close(replay[0][0][0], expected)
+    torch.testing.assert_close(block[0].weight, weight)

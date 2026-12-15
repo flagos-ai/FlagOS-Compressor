@@ -13,17 +13,14 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from flagos_compressor.quantizers.w8a8 import fake_quantize_input, round_ste
+
 
 @dataclass(frozen=True)
 class AutoRoundResult:
     weight: torch.Tensor
     scales: torch.Tensor
     zeros: torch.Tensor
-
-
-def round_ste(value: torch.Tensor) -> torch.Tensor:
-    """Round in the forward pass and use an identity backward pass."""
-    return (torch.round(value) - value).detach() + value
 
 
 def _grouped(weight: torch.Tensor, group_size: int) -> torch.Tensor:
@@ -102,9 +99,11 @@ class AutoRoundLinear(nn.Module):
         bits: int,
         group_size: int,
         enable_minmax_tuning: bool,
+        channel_scale_dtype: torch.dtype | None = None,
     ) -> None:
         super().__init__()
         self.linear = linear
+        self.channel_scale_dtype = channel_scale_dtype
         self.bits = bits
         self.group_size = group_size
         self.num_forwards = 0
@@ -139,6 +138,20 @@ class AutoRoundLinear(nn.Module):
             grouped.amax(dim=-1).clamp(min=0),
         )
 
+    def channel_codes(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return learned W8A8 codes before casting the reconstructed weight."""
+        maximum = torch.maximum(
+            -self.weight_min * self.min_scale.clamp(0, 1),
+            self.weight_max * self.max_scale.clamp(0, 1),
+        )
+        scales = torch.where(maximum > 0, maximum / 127, 1.0)
+        scales = scales.to(self.channel_scale_dtype).clamp_min(
+            torch.finfo(self.channel_scale_dtype).tiny
+        )
+        weight = self.linear.weight
+        codes = round_ste(weight.float() / scales.float() + self.value).clamp(-128, 127)
+        return codes, scales
+
     def quantized(self) -> AutoRoundResult:
         return fake_quantize_symmetric(
             self.linear.weight,
@@ -155,8 +168,11 @@ class AutoRoundLinear(nn.Module):
         self.num_forwards += 1
         if torch.is_grad_enabled():
             self.num_optimization_rows += inputs.numel() // inputs.shape[-1]
-        quantized = self.quantized()
-        return F.linear(inputs, quantized.weight, self.linear.bias)
+        if self.channel_scale_dtype is not None:
+            codes, scales = self.channel_codes()
+            weight = (codes * scales.float()).to(self.linear.weight.dtype)
+            return F.linear(fake_quantize_input(inputs), weight, self.linear.bias)
+        return F.linear(inputs, self.quantized().weight, self.linear.bias)
 
 
 class SignSGD(torch.optim.Optimizer):

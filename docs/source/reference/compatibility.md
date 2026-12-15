@@ -33,10 +33,11 @@ Fused Qwen3.5-style expert banks use the logical shape `[num_experts, out_featur
 | W8A16 channel | Channel strategy is INT8 only; ordinary Linear, attention, and shared experts are supported, routed experts require group strategy | Channel-wise INT8 weight support |
 | W8A8 | `bits=8`, `activation_bits=8`, `strategy=channel`, no group size | Dynamic per-token INT8 activation and weight support |
 | GPTQ | Calibrated A16 group quantization and GPTQ ABI | GPTQ loader and matching packed kernels |
-| AWQ | Calibrated groupwise W4A16/W8A16; legacy AWQ GEMM requires W4 and zero points | AWQ GEMM for legacy exports; mixed exports require GPTQ-compatible loading with per-module overrides and matching symmetry support |
-| AutoRound | Calibrated A16 group quantization with symmetric weights and GPTQ ABI | GPTQ-compatible loader plus AutoRound provenance handling |
+| GPTQ W8A8 or AutoRound W8A8 | Symmetric channel INT8 weights and dynamic symmetric per-token INT8 inputs | Compressed-tensors W8A8 loader and INT8 kernels |
+| AWQ | Calibrated groupwise W4A16/W8A16; legacy AWQ GEMM requires zero points | For W8 GEMM, group size 128 and consecutive output-channel bytes are validated with W8-capable vllm-plugin-FL on Hygon; mixed exports require GPTQ-compatible loading with per-module overrides and matching symmetry support |
+| AutoRound A16 | Calibrated A16 group quantization with symmetric weights and GPTQ ABI | GPTQ-compatible loader plus AutoRound provenance handling |
 
-MSE uses `compressed-tensors`; GPTQ and AutoRound use the GPTQ ABI with their
+MSE uses `compressed-tensors`; GPTQ A16 and AutoRound A16 use the GPTQ ABI with their
 algorithm provenance. AWQ uses native `awq` for legacy homogeneous
 quantization and the GPTQ ABI for selector-local W4/W8 calibration. See
 [per-selector quantization](../how-to/per-selector-quantization.md) for

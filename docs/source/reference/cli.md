@@ -69,7 +69,7 @@ Per-selector mode is an alternate selection form. It uses clauses such as:
 --select attention=int8 activation-bits=8 strategy=channel scale-dtype=fp32
 ```
 
-Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format is `int4` or `int8`. Selector-local options reuse CLI names without `--`: `activation-bits`, `strategy`, `group-size`, `scale-dtype`, and `chunk-size`. Local `activation-bits` and `strategy` are required. Built-in and name rules are ordered, with the last matching rule winning; global exclusions are applied afterward. Do not mix selector-local clauses with the legacy homogeneous selection form.
+Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format is `int4` or `int8`. Selector-local options reuse CLI names without `--`: `activation-bits`, `strategy`, `group-size`, `scale-dtype`, and `chunk-size`. Local `activation-bits` and `strategy` are required. Built-in and name rules are ordered, with the last matching rule winning; global exclusions are applied afterward. Use either plain selectors with one set of quantization options or clauses that specify options for each selector.
 
 GPTQ, AWQ, and AutoRound accept selector-local groupwise W4A16/W8A16
 clauses and export GPTQ-compatible tensors with calibration provenance.
@@ -95,11 +95,11 @@ The method determines the default format and restricts compatible formats:
 | Method | Format |
 |--------|--------|
 | `mse` | `compressed-tensors` |
-| `gptq` | `gptq` |
-| `awq` | `awq` |
-| `autoround` | `gptq` |
+| `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
+| `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
+| `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support weight-only A16 and require group strategy. Native AutoAWQ GEMM currently supports only 4-bit weights and requires zero points.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound A16 currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
 
 ### Calibration options
 
@@ -137,9 +137,16 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-apply-clip` / `--no-awq-apply-clip` | flag | true | Enable output-MSE clipping |
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
+| `--awq-scale-retry` | `none`, `power_of_two` | `none` | Retry finite scaling tolerance failures after rollback with power-of-two scales. |
+| `--awq-identity-fallback` | flag | false | If the power-of-two retry exceeds tolerance, verify the original layer before clipping and packing. |
+| `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
 
-AWQ requires group strategy and A16 activations. Legacy GEMM exports require
-4-bit weights and zero points. Selector-local GPTQ-compatible exports support
+Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`,
+and `awq.mapping_scope`. The layer report records the chosen scale strategy and
+the sample and output that exceeded tolerance on each rejected attempt.
+
+AWQ requires group strategy and A16 activations. Native GEMM packing requires
+an explicit zero-point tensor, which the current W8 calibration path omits. Selector-local GPTQ-compatible exports support
 W4/W8; W8 is symmetric. Set `--no-awq-zero-point` when the target loader also
 requires symmetric W4. Check support for per-module overrides in that runtime.
 
@@ -157,7 +164,7 @@ requires symmetric W4. Check support for per-module overrides in that runtime.
 | `--autoround-minmax-tuning` / `--no-autoround-minmax-tuning` | flag | true | Enable min/max tuning |
 | `--autoround-quantized-input` / `--no-autoround-quantized-input` | flag | true | Enable quantized-input cascading |
 
-AutoRound uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
+AutoRound A16 uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
 When importing an official AutoRound JSON configuration, the bridge recognizes
 `scheme`, `bits`, `group_size`, `iters`, `nsamples`, `seqlen`, and both
 `enable_quantized_input` and the official historical spelling
@@ -170,6 +177,12 @@ imported values.
 |--------|------|---------|-------------|
 | `--backend` | string | `cpu` | Backend name exposed by the local PyTorch environment |
 | `--device` | string | backend default | Device identifier |
+
+Use `quantize --strict-backend` for device validation. Backend-managed operations
+then raise on accelerator execution failures. Quantization otherwise allows
+these operations to retry on CPU. Sequential calibration and parallel workers
+still require the requested devices to be available. Direct PyTorch calls
+require a device trace to verify kernel placement.
 
 The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other registered PyTorch device extensions may be used with their actual backend name. An unavailable accelerator can trigger CPU fallback in the non-calibrated execution path. Treat fallback as functional evidence, not target-device performance evidence.
 

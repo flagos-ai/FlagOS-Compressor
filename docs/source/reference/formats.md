@@ -84,7 +84,7 @@ For channel quantization, the scale shape is:
 [out_features, 1]
 ```
 
-MSE W8A8 uses the `compressed-tensors` `int-quantized` scheme. The weight tensor keeps its logical name and uses raw signed `torch.int8` storage. Its scale is per output channel with shape `[out_features, 1]` and uses the selected FP32 or BF16 scale dtype. The activation configuration is dynamic, symmetric, per-token INT8.
+MSE, GPTQ, and AutoRound W8A8 use the `compressed-tensors` `int-quantized` scheme. The weight tensor keeps its logical name and uses raw signed `torch.int8` storage. Its scale is per output channel with shape `[out_features, 1]` and uses the selected FP32 or BF16 scale dtype. The activation configuration is dynamic, symmetric, per-token INT8.
 
 The compressed-tensors configuration in `config.json` identifies the scheme. A generated compressed-tensors artifact also contains the quantization manifest and execution report described in [output files](output-files.md). Per-selector mixed W4A16/W8A8 output uses the `mixed-precision` top-level format with `pack-quantized` and `int-quantized` groups.
 
@@ -111,7 +111,7 @@ The input and output dimensions must satisfy the corresponding pack-factor divis
 (zero_point - 1) mod 2**bits
 ```
 
-Native GPTQ and AutoRound remove the original `.weight` tensor and export the native tensors. AutoRound uses this GPTQ ABI and retains `algorithm: autoround` provenance in metadata. It does not define a separate AutoRound storage ABI.
+GPTQ A16 and AutoRound A16 remove the original `.weight` tensor and export the native tensors. AutoRound uses this GPTQ ABI and retains `algorithm: autoround` provenance in metadata. It does not define a separate AutoRound storage ABI.
 
 Selector-local AWQ also uses this GPTQ-compatible ABI for W4/W8 mixtures,
 with `algorithm: awq` provenance and per-module `bits`, `group_size`, and
@@ -121,21 +121,21 @@ scale and clipping searches. AWQ W8 is symmetric; use
 
 ## Native AWQ GEMM storage
 
-Native AWQ GEMM uses:
+The packing factor is `32 / bits`.
 
 | Tensor | Shape or dtype |
 |--------|---------------|
-| `qweight` | `[in_features, out_features / 8]` |
-| `qzeros` | `[groups, out_features / 8]` |
+| `qweight` | `[in_features, out_features / pack_factor]` |
+| `qzeros` | `[groups, out_features / pack_factor]` |
 | `scales` | `[groups, out_features]`, normally float16 |
 
-The selected layer's `in_features` must be divisible by the group size, and `out_features` must be divisible by `8`. AWQ GEMM nibble order is:
+The selected layer's `in_features` must be divisible by the group size, and `out_features` must be divisible by `pack_factor`. The 4-bit AWQ GEMM nibble order is:
 
 ```text
 0, 2, 4, 6, 1, 3, 5, 7
 ```
 
-This is not simple consecutive nibble order. AWQ GEMM exports use `quant_config.json`. GPTQ-compatible exports, including mixed AWQ and AutoRound, use `quantize_config.json`.
+This is not simple consecutive nibble order. For 8-bit weights, four consecutive output channels are packed from low to high byte. AWQ GEMM exports use `quant_config.json`. GPTQ-compatible exports, including mixed AWQ and AutoRound, use `quantize_config.json`.
 
 ## Fused expert naming
 

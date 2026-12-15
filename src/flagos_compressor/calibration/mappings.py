@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from torch import nn
+
+from flagos_compressor.inspect.tensor_classifier import classify_weight
 
 
 @dataclass(frozen=True)
@@ -14,6 +16,7 @@ class AWQMapping:
     linear_names: tuple[str, ...]
     inspect_name: str
     input_name: str
+    expert_root: str | None = None
 
 
 def gptq_sequential_groups(names: list[str]) -> list[list[str]]:
@@ -111,7 +114,12 @@ def _has_clipped_up_activation(module):
     return isinstance(limit, (int, float)) and 0 < limit < float("inf")
 
 
-def infer_awq_mappings(layer: nn.Module, selected: set[str]) -> list[AWQMapping]:
+def infer_awq_mappings(
+    layer: nn.Module,
+    selected: set[str],
+    *,
+    mapping_scope: str = "all",
+) -> list[AWQMapping]:
     """Infer AutoAWQ scale relations from common Transformers module structure."""
     modules = dict(layer.named_modules())
     mappings: list[AWQMapping] = []
@@ -295,7 +303,21 @@ def infer_awq_mappings(layer: nn.Module, selected: set[str]) -> list[AWQMapping]
                         down_name,
                     )
                 )
-    return mappings
+    if mapping_scope == "all":
+        return mappings
+    if mapping_scope != "expert_local":
+        raise ValueError(f"Unknown AWQ mapping scope: {mapping_scope}")
+    if not any(name.split(".")[-1] == "experts" for name in modules):
+        return mappings
+    local = []
+    for mapping in mappings:
+        _, tags = classify_weight(f"{mapping.previous_name}.weight")
+        parent = mapping.previous_name.rpartition(".")[0]
+        if "moe" in tags and all(
+            name.rpartition(".")[0] == parent for name in mapping.linear_names
+        ):
+            local.append(replace(mapping, expert_root=parent))
+    return local
 
 
 __all__ = ["AWQMapping", "gptq_sequential_groups", "infer_awq_mappings"]

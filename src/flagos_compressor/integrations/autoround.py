@@ -150,6 +150,8 @@ def load_official_autoround_config(
 
 def official_autoround_kwargs(policy: QuantizationPolicy) -> dict[str, Any]:
     """Translate a native policy to the official ``AutoRound(...)`` API."""
+    if policy.is_w8a8:
+        raise ValueError("Channel W8A8 uses the native AutoRound compressed-tensors workflow")
     learning_rate = policy.autoround.lr or (1.0 / policy.autoround.iters)
     kwargs: dict[str, Any] = {
         "scheme": f"W{policy.num_bits}A16",

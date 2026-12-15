@@ -372,7 +372,7 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
             ).lower()
             bits = int(quant_config.get("bits", 0))
             group_size = int(quant_config.get("group_size", 0))
-            if bits not in ({4, 8} if candidate_method == "gptq" else {4}):
+            if bits not in {4, 8}:
                 errors.append(
                     f"Unsupported native {candidate_method.upper()} bit width: {bits}"
                 )

@@ -27,7 +27,8 @@ flagos-compressor inspect --input "$INPUT_MODEL"
 | MSE W8A16 channel | `--method mse --bits 8 --activation-bits 16 --strategy channel` | ordinary Linear or attention channel-weight test |
 | MSE W8A8 | `--method mse --bits 8 --activation-bits 8 --strategy channel` | INT8 weight and dynamic per-token activation testing |
 | GPTQ | `--method gptq --format gptq` or inferred format | calibrated GPTQ-compatible export |
-| AWQ | `--method awq --format awq` or inferred format | calibrated AWQ-compatible export |
+| GPTQ W8A8 | `--recipe examples/recipes/gptq-w8a8.yaml` with calibration data | calibrated channel weights in compressed-tensors format |
+| AWQ | `--method awq`; add `--format gptq` for W8A16 | calibrated W4A16 GEMM or GPTQ-compatible W8A16 export |
 | AutoRound | `--method autoround` | calibrated AutoRound workflow |
 
 ```{important}
@@ -64,7 +65,7 @@ Verify before generation:
 
 ## Generate the W8A16 artifact
 
-Remove `--dry-run`:
+Remove `--dry-run` to generate the MSE W8A16 artifact:
 
 ```bash
 flagos-compressor quantize \
@@ -78,6 +79,8 @@ flagos-compressor quantize \
   --method mse \
   --backend cuda
 ```
+
+For AWQ W8A16, use a separate output directory and replace `--method mse` with `--method awq --format gptq --calibration-data "$CALIBRATION_JSONL"`. The same group-128 AWQ configuration is available with `--recipe examples/recipes/awq.yaml --bits 8 --format gptq --calibration-data "$CALIBRATION_JSONL"` from the repository root. Set `CALIBRATION_JSONL` to your calibration file.
 
 ## Generate a W4A16 artifact
 
