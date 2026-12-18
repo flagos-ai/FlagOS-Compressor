@@ -35,9 +35,51 @@ The default calibration policy is:
 
 ## Prepare representative data
 
-Calibration packs tokenized text into fixed-size 512-token blocks by default. The packer does not split a single source sample across unrelated examples. Select data that represents the target workload. For MoE models, the data should route tokens through the selected experts. The implementation routes selected tokens to experts, but it does not reject a run merely because a corpus failed to hit every selected expert.
+Calibration packs tokenized text into fixed-size 512-token blocks by default. The packer does not split a single source sample across unrelated examples. Select data that represents the target workload. By default each MoE expert sees only the tokens routed to it.
 
 Record the source, split, number of valid samples, sequence length, seed, model revision, and backend for every run. See the [recipe reference](../reference/recipes.md) for repeatable configuration.
+
+## Calibrate all MoE experts
+
+For GPTQ, AWQ or AutoRound, add `--calibrate-all-experts` to the quantization
+command or enable it in a recipe.
+
+```yaml
+calibration:
+  calibrate_all_experts: true
+  unobserved_policy: error
+```
+
+This follows the [llm-compressor expert forward](https://github.com/vllm-project/llm-compressor/blob/0e2edf5748d53c87477e31e0180eb344db063ab9/src/llmcompressor/modeling/moe/linear_experts.py#L546-L586).
+Every expert in a selected bank runs on the full calibration batch, including
+experts already reached by the router. Only the original Top-K assignments
+and their weights contribute to the layer output. Shared experts keep their
+normal inputs. The option requires fused expert banks converted to
+`LinearExperts2D`. Other selected routed layouts raise a configuration error.
+
+The extra forwards reuse the calibration data and can substantially increase
+compute and memory use, especially for AWQ feature caching. Start with a small
+sample count and check task accuracy before scaling up. The default
+`unobserved_policy: error` stops calibration if a selected routed projection
+still receives no input. Set it to `rtn` to explicitly allow RTN fallback.
+
+With this option, compare `input_rows` with `routed_rows` for each expert
+projection in `calibration_report.json`. The first counts rows seen by the
+projection and the second counts original Top-K assignments in the same pass.
+AutoRound also records `optimization_input_rows` and `optimization_routed_rows`
+for optimizer batches. An expert with zero assignments in every optimizer
+batch gets no gradient from the block loss. Its rounding and range parameters
+can stay at their initial values even when every input row was observed.
+
+### DeepSeek V4.1
+
+Use a Transformers build that provides `DeepseekV41DecoderLayer` and keep
+Engram lookups synchronous during calibration. The runner captures the
+gathered rows once per sample and passes each layer its own rows, residual
+streams, mixing coefficients, token mask and shared attention state. This
+applies with either expert calibration setting. When using
+`--calibration-devices`, V4.1 distributes experts across devices and replays
+one sample at a time to keep the shared attention state separate.
 
 ## Run a local-file calibration
 

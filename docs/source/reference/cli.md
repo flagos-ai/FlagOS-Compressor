@@ -111,6 +111,7 @@ The method determines the default format and restricts compatible formats:
 | `--calibration-seed` | integer | `42` | Sampling seed |
 | `--calibration-split` | string | `train` | Dataset split |
 | `--calibration-text-column` | string | `text` | Text field or dataset column |
+| `--calibrate-all-experts` / `--no-calibrate-all-experts` | flag | false | Pass every calibration token through every expert in selected linearized MoE banks. Only Top-K outputs contribute |
 | `--calibration-unobserved-policy` | `error` or `rtn` | `error` | Fail on uncovered routed experts, or explicitly record RTN fallback weights |
 | `--trust-remote-code` / `--no-trust-remote-code` | flag | false | Allow remote Transformers model or tokenizer code when required; this is not passed to dataset loading |
 

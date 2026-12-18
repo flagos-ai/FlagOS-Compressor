@@ -401,6 +401,7 @@ def _build_calibration_policy(
             "text_column",
             "trust_remote_code",
             "unobserved_policy",
+            "calibrate_all_experts",
         },
     )
 
@@ -435,6 +436,9 @@ def _build_calibration_policy(
         text_column=str(value("calibration_text_column", "text_column", "text")),
         unobserved_policy=str(
             value("calibration_unobserved_policy", "unobserved_policy", "error")
+        ),
+        calibrate_all_experts=value(
+            "calibrate_all_experts", "calibrate_all_experts", False
         ),
         trust_remote_code=bool(value("trust_remote_code", "trust_remote_code", False)),
     )

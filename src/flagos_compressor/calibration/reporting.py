@@ -12,6 +12,8 @@ class CalibrationCoverage(dict):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.optimization_input_rows = None
+        self.routed_rows = {}
+        self.optimization_routed_rows = {}
         self.fallbacks = {}
 
 
@@ -29,6 +31,7 @@ class CalibrationReport:
             "state": "running",
             "layers": [],
             "unobserved_policy": policy.calibration.unobserved_policy,
+            "calibrate_all_experts": policy.calibration.calibrate_all_experts,
             "coverage_unit": "input rows per selected projection",
             "coverage_scope": (
                 "one full FP reference pass before optimization"
@@ -89,6 +92,10 @@ class CalibrationReport:
                 name for name, count in rows.items() if count == 0
             )
             record["fallbacks"] = rows.fallbacks
+            if rows.routed_rows:
+                record["routed_rows"] = rows.routed_rows
+            if rows.optimization_routed_rows:
+                record["optimization_routed_rows"] = rows.optimization_routed_rows
             if rows.optimization_input_rows is not None:
                 record["optimization_input_rows"] = rows.optimization_input_rows
                 record["optimization_unobserved_modules"] = sorted(

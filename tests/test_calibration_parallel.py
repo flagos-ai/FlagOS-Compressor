@@ -5,7 +5,7 @@ import pytest
 import torch
 from torch import nn
 
-from flagos_compressor.calibration.moe import LinearExperts2D
+from flagos_compressor.calibration.moe import LinearExperts2D, expert_calibration
 from flagos_compressor.calibration.parallel import CalibrationExecution, merge_samples
 from flagos_compressor.calibration.checkpoint import LayerCheckpoints
 from flagos_compressor.calibration.runner import (
@@ -53,8 +53,9 @@ def test_merge_preserves_independent_sequences_and_sequence_only_positions():
 
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize("devices", [("cpu",), ("cpu:0", "cpu:1")])
+@pytest.mark.parametrize("calibrate_all", [False, True])
 def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
-    wrapped, devices
+    wrapped, devices, calibrate_all
 ):
     torch.manual_seed(9)
     original = experts()
@@ -79,6 +80,9 @@ def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
     routing = torch.tensor(
         [[0, 1], [2, 0], [1, 2], [2, 1], [0, 2], [1, 0], [0, 1], [1, 2], [2, 0]]
     )
+    if calibrate_all:
+        # A full device shard gets no Top-K assignments.
+        routing = torch.tensor([[1, 0], [0, 1]] * 4 + [[0, 1]])
     weights = torch.rand(9, 2)
     observed = [[], []]
     for n, model in enumerate([original, grouped]):
@@ -86,8 +90,17 @@ def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
             lambda m, a, n=n: observed[n].append(a[0].detach().clone())
         )
     try:
-        expected = original(x, routing, weights)
-        actual = grouped(y, routing, weights)
+        names = [f"{i}.gate_proj" for i in range(len(original))]
+        routes = {}
+        with expert_calibration(original, names, enabled=calibrate_all):
+            expected = original(x, routing, weights)
+        with expert_calibration(
+            grouped, names, enabled=calibrate_all, routed_rows=routes
+        ):
+            actual = grouped(y, routing, weights)
+        if calibrate_all:
+            assert routes == dict(zip(names, [9, 9, 0, 0]))
+            torch.testing.assert_close(observed[1][0], y)
         torch.testing.assert_close(actual, expected, atol=1e-7, rtol=1e-5)
         torch.testing.assert_close(observed[0][0], observed[1][0])
         expected.square().sum().backward()
@@ -101,7 +114,9 @@ def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
                 if a.grad is not None:
                     torch.testing.assert_close(b.grad, a.grad, atol=1e-7, rtol=1e-4)
         if wrapped:
-            assert grouped[3].gate_proj.num_optimization_rows == 0
+            assert grouped[3].gate_proj.num_optimization_rows == (
+                9 if calibrate_all else 0
+            )
             assert (
                 grouped[0].gate_proj.num_optimization_rows
                 == original[0].gate_proj.num_optimization_rows
@@ -354,7 +369,7 @@ def test_layer_checkpoint_resumes_after_failure_without_requantizing_completed_l
     )
     expected = copy.deepcopy(source)
     q_expected = quantize_model_sequential(
-        [(f"layers.{i}", l) for i, l in enumerate(expected.layers)],
+        [(f"layers.{i}", layer) for i, layer in enumerate(expected.layers)],
         samples,
         policy,
         device=torch.device("cpu"),
@@ -373,7 +388,7 @@ def test_layer_checkpoint_resumes_after_failure_without_requantizing_completed_l
     monkeypatch.setattr(runner, "quantize_layer_autoround", failing)
     with pytest.raises(RuntimeError, match="simulated interruption"):
         quantize_model_sequential(
-            [(f"layers.{i}", l) for i, l in enumerate(interrupted.layers)],
+            [(f"layers.{i}", layer) for i, layer in enumerate(interrupted.layers)],
             samples,
             policy,
             device=torch.device("cpu"),
@@ -394,7 +409,7 @@ def test_layer_checkpoint_resumes_after_failure_without_requantizing_completed_l
 
     monkeypatch.setattr(runner, "quantize_layer_autoround", tracking)
     q_actual = quantize_model_sequential(
-        [(f"layers.{i}", l) for i, l in enumerate(resumed.layers)],
+        [(f"layers.{i}", layer) for i, layer in enumerate(resumed.layers)],
         samples,
         policy,
         device=torch.device("cpu"),
@@ -410,7 +425,7 @@ def test_layer_checkpoint_resumes_after_failure_without_requantizing_completed_l
     for name in a:
         torch.testing.assert_close(a[name], b[name], rtol=0, atol=0)
     report = json.loads((tmp_path / "report.json").read_text())
-    assert [l["name"] for l in report["layers"]] == ["layers.0", "layers.1"]
+    assert [layer["name"] for layer in report["layers"]] == ["layers.0", "layers.1"]
     with pytest.raises(ValueError, match="identity"):
         LayerCheckpoints(tmp_path / "checkpoints", {"source": "other-weights"})
     with (tmp_path / "checkpoints/layer-0000/weights.pt").open("ab") as f:
@@ -419,5 +434,8 @@ def test_layer_checkpoint_resumes_after_failure_without_requantizing_completed_l
         LayerCheckpoints(
             tmp_path / "checkpoints", {"source": "test-weights", "policy": "fixed"}
         ).restore(
-            [(f"layers.{i}", l) for i, l in enumerate(copy.deepcopy(source).layers)]
+            [
+                (f"layers.{i}", layer)
+                for i, layer in enumerate(copy.deepcopy(source).layers)
+            ]
         )

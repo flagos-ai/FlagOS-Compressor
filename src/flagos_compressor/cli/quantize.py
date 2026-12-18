@@ -236,6 +236,7 @@ def run(args) -> None:
                 )
             print(f"  calibration samples: {policy.calibration.samples}")
             print(f"  calibration sequence length: {policy.calibration.sequence_length}")
+            print(f"  calibrate all experts: {policy.calibration.calibrate_all_experts}")
             return
         _run_calibrated(args, policy)
         return

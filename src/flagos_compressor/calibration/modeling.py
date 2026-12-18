@@ -12,6 +12,8 @@ from typing import Any
 import torch
 from torch import nn
 
+from flagos_compressor.calibration import deepseek_v41
+
 
 @torch.no_grad()
 def _restore_source_fp32(model: nn.Module, model_path: str | Path) -> None:
@@ -74,6 +76,7 @@ def load_transformers_model(
         trust_remote_code=trust_remote_code,
     )
     _restore_source_fp32(model, model_path)
+    deepseek_v41.preserve_norm_activation_dtype(model)
     tokenizer = AutoTokenizer.from_pretrained(
         model_path,
         trust_remote_code=trust_remote_code,
@@ -93,6 +96,14 @@ def load_transformers_model(
 
 def decoder_layers(model: nn.Module) -> list[tuple[str, nn.Module]]:
     """Discover ordered decoder blocks using the Transformers no-split contract."""
+    # V4.1 also lists the model-level Engram tables as no-split modules.
+    v41_layers = [
+        (name, layer)
+        for name, layer in model.named_modules()
+        if deepseek_v41.is_v41_decoder(layer)
+    ]
+    if v41_layers:
+        return v41_layers
     config = getattr(model, "config", None)
     config = getattr(config, "text_config", config)
     is_mimo = getattr(config, "model_type", None) == "mimo_v2"
@@ -174,6 +185,8 @@ def prepare_forward_kwargs(
     copy. Setting it to None changes compressed-attention behavior.
     """
     prepared = sanitize_kwargs(module, kwargs)
+    # Only the current layer's rows travel to the device, as a positional arg.
+    prepared.pop(deepseek_v41.ENGRAM_ROWS, None)
     for name in ("past_key_values", "past_key_value", "shared"):
         if prepared.get(name) is not None:
             prepared[name] = copy.deepcopy(prepared[name])
@@ -204,11 +217,15 @@ def capture_first_layer_inputs(
             key: move_to_device(value, torch.device("cpu"))
             for key, value in kwargs.items()
         }
+        if take_rows is not None:
+            copied_kwargs[deepseek_v41.ENGRAM_ROWS] = take_rows()
         captured.append((copied_args, copied_kwargs))
         raise _CapturedLayerInput()
 
-    handle = first_layer.register_forward_pre_hook(hook, with_kwargs=True)
-    try:
+    with (
+        deepseek_v41.capture_engram_rows(model, first_layer) as take_rows,
+        first_layer.register_forward_pre_hook(hook, with_kwargs=True),
+    ):
         for batch in batches:
             try:
                 # Keep the model on CPU. The catcher aborts before the first
@@ -220,8 +237,6 @@ def capture_first_layer_inputs(
                 )
             except _CapturedLayerInput:
                 pass
-    finally:
-        handle.remove()
     return captured
 
 
@@ -237,17 +252,31 @@ def forward_layer_samples(
 
     outputs: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     place_layer(layer, device)
-    if getattr(layer, "_calibration_execution", None) is not None:
+    if use_batched_replay(layer):
         return batched_forward_samples(layer, samples, device=device, coverage=coverage)
     for args, kwargs in samples:
         moved_args = move_to_device(args, device)
         moved_kwargs = prepare_forward_kwargs(layer, kwargs, device)
         output = layer(*moved_args, **moved_kwargs)
+        if deepseek_v41.is_v41_decoder(layer):
+            shared = move_to_device(moved_kwargs["shared"], torch.device("cpu"))
+            outputs.append(
+                deepseek_v41.next_layer_sample(layer, output, args, kwargs, shared)
+            )
+            continue
         hidden = output[0] if isinstance(output, (tuple, list)) else output
         if hasattr(output, "last_hidden_state"):
             hidden = output.last_hidden_state
         outputs.append(((hidden.detach().cpu(),), kwargs))
     return outputs
+
+
+def use_batched_replay(layer: nn.Module) -> bool:
+    # V4.1 carries sample-specific Engram rows and mutable shared attention
+    # state. Replay samples independently while still sharding the experts.
+    return getattr(layer, "_calibration_execution", None) is not None and not (
+        deepseek_v41.is_v41_decoder(layer)
+    )
 
 
 __all__ = [

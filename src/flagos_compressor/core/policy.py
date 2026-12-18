@@ -28,8 +28,11 @@ class CalibrationPolicy:
     text_column: str = "text"
     trust_remote_code: bool = False
     unobserved_policy: str = "error"
+    calibrate_all_experts: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.calibrate_all_experts, bool):
+            raise ValueError("calibration.calibrate_all_experts must be a boolean")
         if self.unobserved_policy not in {"error", "rtn"}:
             raise ValueError("calibration.unobserved_policy must be error or rtn")
         if self.samples <= 0 or self.sequence_length <= 0:
@@ -292,6 +295,8 @@ class QuantizationPolicy:
             raise ValueError(f"Unknown selections: {', '.join(unknown)}")
         if self.method not in {"mse", "gptq", "awq", "autoround"}:
             raise ValueError("method must be one of: mse, gptq, awq, autoround")
+        if self.method == "mse" and self.calibration.calibrate_all_experts:
+            raise ValueError("calibrate_all_experts requires GPTQ, AWQ, or AutoRound")
         if self.unselected.strategy == "preserve" and self.method != "mse":
             raise ValueError(
                 "unselected preserve requires the MSE checkpoint workflow; "
