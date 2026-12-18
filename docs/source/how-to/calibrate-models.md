@@ -71,6 +71,14 @@ for optimizer batches. An expert with zero assignments in every optimizer
 batch gets no gradient from the block loss. Its rounding and range parameters
 can stay at their initial values even when every input row was observed.
 
+### DeepSeek V4.1
+
+Use a Transformers build that provides `DeepseekV41DecoderLayer` and keep
+Engram lookups synchronous during calibration. The runner captures the
+gathered rows once per sample and passes each layer its own rows, residual
+streams, mixing coefficients, token mask and shared attention state. This
+applies with either expert calibration setting.
+
 ## Run a local-file calibration
 
 ```bash
