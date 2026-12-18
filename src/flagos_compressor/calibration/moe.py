@@ -66,6 +66,20 @@ def _default_apply_gate(value: torch.Tensor) -> torch.Tensor:
     return torch.nn.functional.silu(gate) * up
 
 
+class _ClippedGate:
+    """Carry DeepSeek's activation semantics without retaining fused weights."""
+
+    def __init__(self, original):
+        self.limit = original.limit
+        self.act_fn = original.act_fn
+
+    def apply(self, value):
+        gate, up = value.chunk(2, dim=-1)
+        return self.act_fn(gate.clamp(max=self.limit)) * up.clamp(
+            min=-self.limit, max=self.limit
+        )
+
+
 def _linear(weight: torch.Tensor, bias: torch.Tensor | None = None) -> nn.Linear:
     out_features, in_features = weight.shape
     module = nn.Linear(
@@ -138,6 +152,11 @@ class LinearExperts2D(nn.ModuleList):
         non_transposed = down.shape[1] == hidden_dim
         intermediate = int(down.shape[2] if non_transposed else down.shape[1])
         apply_gate = getattr(original, "_apply_gate", None)
+        if (
+            original.__class__.__name__ == "DeepseekV4Experts"
+            and apply_gate is not None
+        ):
+            apply_gate = _ClippedGate(original).apply
         activation = getattr(original, "act_fn", nn.Identity())
 
         experts: list[nn.Module] = []
@@ -188,6 +207,9 @@ class LinearExperts2D(nn.ModuleList):
         top_k_index: torch.Tensor,
         top_k_weights: torch.Tensor,
     ) -> torch.Tensor:
+        execution = getattr(self, "_calibration_execution", None)
+        if execution is not None:
+            return execution.experts(self, hidden_states, top_k_index, top_k_weights)
         final = torch.zeros_like(hidden_states)
         active = _ACTIVE_BANKS.get()
         routed = active.get(self) if active else None

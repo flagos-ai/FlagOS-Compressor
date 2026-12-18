@@ -2,7 +2,72 @@ import pytest
 import torch
 
 import flagos_compressor.quantizers.gptq as gptq_module
-from flagos_compressor.quantizers.gptq import GPTQQuantizer, _inverse_hessian_factor
+from flagos_compressor.quantizers.gptq import (
+    GPTQQuantizer, _blocked_cholesky, _blocked_triangular_inverse, _inverse_hessian_factor,
+)
+
+
+@pytest.mark.parametrize("size,block_size", [(17, 8), (64, 16), (65, 16)])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_blocked_cholesky_matches_independent_factor(size, block_size, dtype):
+    generator = torch.Generator().manual_seed(42)
+    inputs = torch.randn(size, 16, generator=generator, dtype=dtype)
+    matrix = inputs @ inputs.T / 16
+    matrix.diagonal().add_(0.01 * matrix.diagonal().mean())
+    original = matrix.clone()
+
+    actual = _blocked_cholesky(matrix, block_size)
+    expected = torch.linalg.cholesky(matrix.double())
+
+    tolerance = 5e-5 if dtype == torch.float32 else 1e-11
+    assert (actual.double() - expected).norm() / expected.norm() < tolerance
+    assert (actual @ actual.T - matrix).norm() / matrix.norm() < tolerance
+    assert torch.count_nonzero(actual.triu(1)) == 0
+    torch.testing.assert_close(matrix, original, rtol=0, atol=0)
+
+
+def test_blocked_cholesky_rejects_non_positive_later_block():
+    with pytest.raises(torch.linalg.LinAlgError):
+        _blocked_cholesky(torch.diag(torch.tensor([1., 1., 1., -1.])), 2)
+
+
+@pytest.mark.parametrize("size,block_size", [(17, 8), (64, 16), (65, 16)])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_blocked_inverse_factor_matches_independent_inverse(size, block_size, dtype):
+    generator = torch.Generator().manual_seed(42)
+    inputs = torch.randn(size, 16, generator=generator, dtype=dtype)
+    matrix = inputs @ inputs.T / 16
+    matrix.diagonal().add_(0.01 * matrix.diagonal().mean())
+    upper = _blocked_cholesky(matrix.flip((-2, -1)), block_size).flip((-2, -1))
+    original = upper.clone()
+
+    factor = _blocked_triangular_inverse(upper, block_size)
+    inverse = torch.linalg.solve(matrix.double(), torch.eye(size, dtype=torch.float64))
+    expected = torch.linalg.cholesky(inverse).T
+
+    tolerance = 5e-5 if dtype == torch.float32 else 1e-11
+    assert (factor.double() - expected).norm() / expected.norm() < tolerance
+    assert (factor.double().T @ factor.double() - inverse).norm() / inverse.norm() < tolerance
+    assert torch.count_nonzero(factor.tril(-1)) == 0
+    torch.testing.assert_close(upper, original, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("size", [513, 2048])
+def test_npu_large_hessian_factor_matches_cpu_oracle(size):
+    pytest.importorskip("torch_npu")
+    if not torch.npu.is_available():
+        pytest.skip("NPU unavailable")
+    generator = torch.Generator().manual_seed(42)
+    inputs = torch.randn(size, 64, generator=generator)
+    hessian = inputs @ inputs.T / 64
+    hessian.diagonal().add_(0.01 * hessian.diagonal().mean())
+    actual = _inverse_hessian_factor(hessian.to("npu"))
+    assert actual.device.type == "npu"
+    inverse = torch.linalg.solve(hessian.double(), torch.eye(size, dtype=torch.float64))
+    expected = torch.linalg.cholesky(inverse).T
+    actual = actual.cpu().double()
+    assert (actual - expected).norm() / expected.norm() < 5e-4
+    assert (actual.T @ actual - inverse).norm() / inverse.norm() < 5e-4
 
 
 @pytest.mark.parametrize("size,samples", [(17, 34), (64, 16), (129, 258)])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import torch
@@ -10,6 +11,44 @@ from flagos_compressor.core.dtypes import (
     parse_w8a8_scale_dtype,
 )
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
+
+
+class _DynamicGPTQRules:
+    """Index exported literal rules without changing first-match semantics."""
+
+    def __init__(self, dynamic, prefixes):
+        self.rules = list(dynamic.items())
+        self.prefixes = set(prefixes)
+        # Python's $ also matches before a final newline. Keep the regex path
+        # for such names instead of treating $ as a strict string terminator.
+        literals = (
+            {}
+            if any("\n" in name for name in self.prefixes)
+            else {f"^{re.escape(name)}$": name for name in self.prefixes}
+        )
+        self.exact = {}
+        self.general = []
+        for index, (pattern, overrides) in enumerate(self.rules):
+            raw = pattern.removeprefix("+:").removeprefix("-:")
+            name = literals.get(raw)
+            if name is None:
+                self.general.append((index, raw, pattern, overrides))
+            else:
+                self.exact.setdefault(name, (index, pattern, overrides))
+
+    def match(self, prefix):
+        if prefix not in self.prefixes:
+            for pattern, overrides in self.rules:
+                if re.match(pattern.removeprefix("+:").removeprefix("-:"), prefix):
+                    return pattern, overrides
+            return None
+        exact = self.exact.get(prefix)
+        for index, raw, pattern, overrides in self.general:
+            if exact is not None and index >= exact[0]:
+                break
+            if re.match(raw, prefix):
+                return pattern, overrides
+        return exact[1:] if exact is not None else None
 
 
 def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False) -> dict:
@@ -382,6 +421,14 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
                 )
             base_bits, base_group_size = bits, group_size
             qweights = sorted(name for name in tensor_meta if name.endswith(".qweight"))
+            dynamic_rules = (
+                _DynamicGPTQRules(
+                    quant_config.get("dynamic") or {},
+                    [name.removesuffix(".qweight") for name in qweights],
+                )
+                if candidate_method == "gptq"
+                else None
+            )
             native_quantized_tensors = len(qweights)
             declared_modules = quant_config.get("flagos_module_quantization")
             if declared_modules is not None and set(declared_modules) != {
@@ -399,23 +446,17 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
                 bits, group_size = base_bits, base_group_size
                 symmetric = quant_config.get("sym", True)
                 if candidate_method == "gptq":
-                    import re
-
-                    for pattern, overrides in (
-                        quant_config.get("dynamic") or {}
-                    ).items():
-                        if re.match(
-                            pattern.removeprefix("+:").removeprefix("-:"), prefix
-                        ):
-                            if pattern.startswith("-:"):
-                                errors.append(
-                                    f"Packed GPTQ module is excluded by dynamic config: {prefix}"
-                                )
-                            else:
-                                bits = overrides.get("bits", bits)
-                                group_size = overrides.get("group_size", group_size)
-                                symmetric = overrides.get("sym", symmetric)
-                            break
+                    matched = dynamic_rules.match(prefix)
+                    if matched is not None:
+                        pattern, overrides = matched
+                        if pattern.startswith("-:"):
+                            errors.append(
+                                f"Packed GPTQ module is excluded by dynamic config: {prefix}"
+                            )
+                        else:
+                            bits = overrides.get("bits", bits)
+                            group_size = overrides.get("group_size", group_size)
+                            symmetric = overrides.get("sym", symmetric)
                     declared = (
                         quant_config.get("flagos_module_quantization") or {}
                     ).get(prefix)

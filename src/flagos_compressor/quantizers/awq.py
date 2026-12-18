@@ -79,6 +79,8 @@ def _first_tensor(output: Any) -> torch.Tensor:
 
 
 def _mse_chunked(left: torch.Tensor, right: torch.Tensor, max_bytes: int) -> float:
+    if left.shape != right.shape:
+        raise ValueError("AWQ reference and candidate output shapes differ")
     left = left.reshape(-1)
     right = right.reshape(-1)
     chunk_size = max(1, min(left.numel(), max_bytes // (left.element_size() * 2)))
@@ -86,8 +88,41 @@ def _mse_chunked(left: torch.Tensor, right: torch.Tensor, max_bytes: int) -> flo
     for lchunk, rchunk in zip(
         torch.split(left, chunk_size), torch.split(right, chunk_size)
     ):
-        loss += (lchunk.float() - rchunk.float()).pow(2).sum().item()
+        loss += (lchunk.to(rchunk.device).float() - rchunk.float()).pow(2).sum().item()
     return loss / max(1, left.numel())
+
+
+def _zero_centered_norm(module: nn.Module) -> bool:
+    name = module.__class__.__name__.lower().replace("_", "")
+    return any(family in name for family in ("gemma", "minimaxm3", "qwen35", "qwen3next"))
+
+
+def _power_of_two_scales(scales: torch.Tensor, previous: nn.Module | None) -> torch.Tensor:
+    """Constrain the search to exponent shifts representable by the producer.
+
+    Power-of-two multiplication avoids additional mantissa rounding in BF16
+    Linear weights/activations. Zero-centered norms also store gamma-1; retain
+    a channel's original coordinates if that parameter cannot represent the
+    proposed scale exactly. This constraint is applied *inside* MSE search.
+    """
+    exponents = torch.round(torch.log2(scales)).to(torch.int32)
+    # Some accelerator pow kernels approximate even integral powers of two
+    # (e.g. 2**-1 becomes 0.4999999702). ldexp changes the binary exponent
+    # directly, preserving the exact shift required by this scale mode.
+    result = torch.ldexp(torch.ones_like(scales), exponents)
+    if previous is not None and not isinstance(previous, nn.Linear):
+        weight = previous.weight.detach()
+        dtype = torch.promote_types(weight.dtype, torch.float32)
+        center = 1 if _zero_centered_norm(previous) else 0
+        effective = weight.to(dtype) + center
+        divisor = result.to(device=weight.device, dtype=dtype)
+        stored = (effective / divisor - center).to(weight.dtype)
+        representable = (stored.to(dtype) + center) * divisor == effective
+        if getattr(previous, "bias", None) is not None:
+            bias = previous.bias.detach()
+            representable &= (bias.to(dtype) / divisor).to(bias.dtype).to(dtype) * divisor == bias.to(dtype)
+        result = torch.where(representable.to(result.device), result, 1.0)
+    return result
 
 
 @torch.no_grad()
@@ -103,11 +138,16 @@ def search_awq_scale(
     n_grid: int = 20,
     max_chunk_memory: int = 1024 * 1024 * 1024,
     linear_schemes: list[tuple[int, int, bool]] | None = None,
+    scale_mode: str = "continuous",
+    previous: nn.Module | None = None,
+    execution=None,
 ) -> torch.Tensor:
     """Run AutoAWQ's output-MSE grid search for one scaling relationship."""
     linears = list(linears)
     if not linears:
         raise ValueError("AWQ scale search requires at least one Linear")
+    if scale_mode not in {"continuous", "power_of_two"}:
+        raise ValueError("Unknown AWQ scale search mode")
     schemes = (
         linear_schemes
         if linear_schemes is not None
@@ -125,13 +165,22 @@ def search_awq_scale(
     # A shared scale search can include projections with different group sizes.
     weight_sum = torch.zeros(linears[0].in_features, device=device, dtype=torch.float32)
     weight_rows = 0
-    for linear, (_, local_group, _) in zip(linears, schemes):
+    def weight_stat(index, linear):
+        _, local_group, _ = schemes[index]
         normalized = linear.weight.reshape(-1, local_group).abs()
         normalized = normalized / (normalized.amax(dim=1, keepdim=True) + 1e-6)
-        weight_sum.add_(normalized.reshape_as(linear.weight).float().sum(dim=0))
+        return normalized.reshape_as(linear.weight).float().sum(dim=0)
+
+    statistics = (
+        execution.map_linears(enumerate(linears), weight_stat)
+        if execution is not None
+        else {i: weight_stat(i, linear) for i, linear in enumerate(linears)}
+    )
+    for index, linear in enumerate(linears):
+        weight_sum.add_(statistics[index].to(device))
         weight_rows += linear.out_features
     weight_mean = weight_sum / weight_rows
-    del normalized, weight_sum
+    del statistics, weight_sum
     input_mean = inputs.detach().abs().reshape(-1, inputs.shape[-1]).float().mean(dim=0)
 
     def forward():
@@ -143,7 +192,22 @@ def search_awq_scale(
                 prepared[name] = copy.deepcopy(prepared[name])
         return _first_tensor(module(inputs, **prepared))
 
-    reference = forward().detach()
+    replay_outputs = getattr(module, "iter_outputs", None)
+    if replay_outputs is None:
+        reference = forward().detach()
+        reference_chunks = None
+    else:
+        if kwargs:
+            raise ValueError("AWQ replay must capture arguments for every call")
+        # DeepSeek's expanded attention projections can produce tens of GiB
+        # across the calibration corpus. Keep every reference on the host and
+        # compare candidates one call at a time, preserving the full MSE.
+        reference_chunks = []
+        for output in replay_outputs(inputs):
+            reference_chunks.append(output.detach().to("cpu", copy=True))
+            del output
+        if not reference_chunks:
+            raise ValueError("AWQ replay produced no reference outputs")
     original_weights = [linear.weight.detach().clone() for linear in linears]
     best_error = float("inf")
     best_scales: torch.Tensor | None = None
@@ -158,15 +222,18 @@ def search_awq_scale(
             scales = input_mean.pow(ratio).clamp(min=1e-4)
         scales = scales / torch.sqrt(scales.max() * scales.min())
         scales[~torch.isfinite(scales)] = 1
+        if scale_mode == "power_of_two":
+            scales = _power_of_two_scales(scales, previous)
         scale_view = scales.to(device).view(1, -1)
 
         try:
-            for linear, (local_bits, local_group, local_zero_point) in zip(
-                linears, schemes
-            ):
+
+            def quantize_candidate(index, linear):
+                local_bits, local_group, local_zero_point = schemes[index]
                 # Match apply_awq_scale's in-place storage rounding before
                 # fake quantization, while retaining FP32 scale statistics.
-                scaled = (linear.weight.data * scale_view).to(linear.weight.dtype)
+                local_scale_view = scale_view.to(linear.weight.device)
+                scaled = (linear.weight.data * local_scale_view).to(linear.weight.dtype)
                 linear.weight.copy_(
                     pseudo_quantize_awq(
                         scaled,
@@ -174,10 +241,30 @@ def search_awq_scale(
                         group_size=local_group,
                         zero_point=local_zero_point,
                     ).weight
-                    / scale_view
+                    / local_scale_view
                 )
-            candidate = forward()
-            error = _mse_chunked(reference, candidate, max_chunk_memory)
+
+            if execution is not None:
+                execution.map_linears(enumerate(linears), quantize_candidate)
+            else:
+                for index, linear in enumerate(linears):
+                    quantize_candidate(index, linear)
+            if reference_chunks is None:
+                candidate = forward()
+                error = _mse_chunked(reference, candidate, max_chunk_memory)
+            else:
+                squared_error, elements = 0.0, 0
+                for reference_chunk, candidate in zip(
+                    reference_chunks, replay_outputs(inputs), strict=True
+                ):
+                    count = candidate.numel()
+                    squared_error += (
+                        _mse_chunked(reference_chunk, candidate, max_chunk_memory)
+                        * count
+                    )
+                    elements += count
+                    del candidate
+                error = squared_error / max(elements, 1)
             if error < best_error:
                 best_error = error
                 best_scales = scales.detach().clone()
@@ -219,9 +306,11 @@ def search_awq_clip(
         current = grouped_weight[start : start + output_chunk_size]
         maximum = current.abs().amax(dim=-1, keepdim=True)
         best_maximum = maximum.clone()
-        minimum_error = torch.full_like(maximum, float("inf"))
         current_features = features.to(current.device)
         reference = (current_features * current).sum(dim=-1)
+        # FP32 activations can accompany BF16 weights, e.g. DeepSeek's
+        # retained high-precision paths. Track loss in its promoted dtype.
+        minimum_error = torch.full_like(maximum, float("inf"), dtype=reference.dtype)
         for shrink_index in range(int(max_shrink * n_grid)):
             candidate_maximum = maximum * (1 - shrink_index / n_grid)
             clipped = torch.clamp(current, -candidate_maximum, candidate_maximum)
@@ -258,7 +347,7 @@ def apply_awq_scale(
     linears = list(linears)
     if not linears:
         raise ValueError("AWQ scaling requires at least one balance Linear")
-    scales = scales.to(linears[0].weight.device)
+    scales = scales.to(previous.weight.device)
     if isinstance(previous, nn.Linear):
         previous.weight[-scales.numel() :].div_(scales.view(-1, 1))
         if previous.bias is not None:
@@ -267,15 +356,17 @@ def apply_awq_scale(
         # Some RMSNorm implementations store a zero-centered parameter and use
         # ``1 + weight`` in forward.  Equalizing the raw parameter would break
         # the algebraic identity; transform its effective weight instead.
-        class_name = previous.__class__.__name__.lower().replace("_", "")
-        zero_centered_families = (
-            "gemma",
-            "minimaxm3",
-            "qwen35",
-            "qwen3next",
-        )
-        if any(token in class_name for token in zero_centered_families):
-            previous.weight.add_(1).div_(scales).sub_(1)
+        if _zero_centered_norm(previous):
+            # Three in-place BF16 operations corrupt even an identity scale:
+            # (weight + 1) rounds away small zero-centered parameters. Round
+            # only once, when storing the final transformed parameter.
+            dtype = torch.promote_types(previous.weight.dtype, torch.float32)
+            previous.weight.copy_(
+                torch.where(
+                    scales == 1, previous.weight,
+                    (previous.weight.to(dtype) + 1) / scales.to(dtype) - 1,
+                )
+            )
         else:
             previous.weight.div_(scales)
         if getattr(previous, "bias", None) is not None:
@@ -289,7 +380,7 @@ def apply_awq_scale(
             raise ValueError(
                 "AWQ balance weight must be 2D with input features matching scales"
             )
-        linear.weight.mul_(scales.view(1, -1))
+        linear.weight.mul_(scales.to(linear.weight.device).view(1, -1))
 
 
 def should_skip_awq_clip(module_name: str) -> bool:
