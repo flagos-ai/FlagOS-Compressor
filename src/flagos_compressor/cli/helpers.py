@@ -489,6 +489,7 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
             "apply_clip",
             "n_grid",
             "max_chunk_memory",
+            "scale_mode",
         },
     )
 
@@ -502,6 +503,7 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
         duo_scaling=bool(value("awq_duo_scaling", "duo_scaling", True)),
         apply_clip=bool(value("awq_apply_clip", "apply_clip", True)),
         n_grid=int(value("awq_n_grid", "n_grid", 20)),
+        scale_mode=str(value("awq_scale_mode", "scale_mode", "continuous")),
         max_chunk_memory=int(
             value("awq_max_chunk_memory", "max_chunk_memory", 1024 * 1024 * 1024)
         ),
