@@ -7,10 +7,58 @@ router and decoder implementations remain the original Transformers modeling.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import torch
 from torch import nn
+
+
+# Each active bank has one counter per expert. Keep the mode local to the
+# calibration pass, including when an observer or a model forward raises.
+_ACTIVE_BANKS: ContextVar[dict[nn.Module, list[int]] | None] = ContextVar(
+    "calibration_expert_banks", default=None
+)
+
+
+@contextmanager
+def expert_calibration(
+    layer: nn.Module,
+    projections: Collection[str],
+    *,
+    enabled: bool,
+    routed_rows: dict[str, int] | None = None,
+) -> Iterator[None]:
+    """Run selected banks densely and record the original Top-K assignments.
+
+    GPTQ can observe different projections in separate passes. Only charge
+    the projections observed in this pass, even when the whole bank runs.
+    """
+    banks = {}
+    counters = {}
+    if enabled:
+        selected = set(projections)
+        for root, bank in layer.named_modules():
+            if not isinstance(bank, LinearExperts2D):
+                continue
+            prefix = f"{root}." if root else ""
+            counts = [0] * len(bank)
+            for index, expert in enumerate(bank):
+                for child, _ in expert.named_children():
+                    name = f"{prefix}{index}.{child}"
+                    if name in selected:
+                        banks[bank] = counts
+                        counters[name] = (counts, index)
+
+    token = _ACTIVE_BANKS.set(banks)
+    try:
+        yield
+    finally:
+        _ACTIVE_BANKS.reset(token)
+        if routed_rows is not None:
+            for name, (counts, index) in counters.items():
+                routed_rows[name] = counts[index]
 
 
 def _default_apply_gate(value: torch.Tensor) -> torch.Tensor:
@@ -141,17 +189,33 @@ class LinearExperts2D(nn.ModuleList):
         top_k_weights: torch.Tensor,
     ) -> torch.Tensor:
         final = torch.zeros_like(hidden_states)
-        expert_mask = torch.nn.functional.one_hot(
-            top_k_index, num_classes=self.num_experts
-        ).permute(2, 1, 0)
-        for expert_index, expert in enumerate(self):
-            top_k_position, token_indices = torch.where(expert_mask[expert_index])
-            if token_indices.numel() == 0:
+        active = _ACTIVE_BANKS.get()
+        routed = active.get(self) if active else None
+        # Preserve the slot-major order of the original one-hot mask without
+        # allocating [tokens, top_k, experts] or synchronizing for each expert.
+        ids = top_k_index.t().reshape(-1).long()
+        counts = ids.new_zeros(self.num_experts)
+        counts.scatter_add_(0, ids, torch.ones_like(ids))
+        order = ids.argsort(stable=True)
+        stride = max(top_k_index.shape[0], 1)
+        tokens = order % stride
+        slots = order // stride
+        offset = 0
+        for expert_index, count in enumerate(counts.tolist()):
+            if routed is None and not count:
                 continue
-            # Calibration hooks must observe the tokens selected by the router,
-            # not every token in the batch. Otherwise every expert accumulates
-            # the same Hessian/AWQ statistics and loses its routed distribution.
-            expert_output = expert(hidden_states[token_indices])
+            token_indices = tokens[offset : offset + count]
+            top_k_position = slots[offset : offset + count]
+            offset += count
+            expert = self[expert_index]
+            if routed is None:
+                expert_output = expert(hidden_states[token_indices])
+            else:
+                # Match llm-compressor's calibrate_all_experts behavior. Slice
+                # after the forward even for an empty route, preserving the
+                # zero-gradient path to this expert during AutoRound.
+                routed[expert_index] += count
+                expert_output = expert(hidden_states)[token_indices]
             weighted = expert_output * top_k_weights[
                 token_indices, top_k_position, None
             ]
@@ -180,4 +244,4 @@ def linearize_fused_experts(model: nn.Module) -> list[str]:
     return [name for name, _ in targets]
 
 
-__all__ = ["LinearExperts2D", "linearize_fused_experts"]
+__all__ = ["LinearExperts2D", "expert_calibration", "linearize_fused_experts"]

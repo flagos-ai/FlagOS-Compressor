@@ -26,6 +26,7 @@ from flagos_compressor.calibration.modeling import (
     move_to_device,
     prepare_forward_kwargs,
 )
+from flagos_compressor.calibration.moe import LinearExperts2D, expert_calibration
 from flagos_compressor.core.policy import QuantizationPolicy
 from flagos_compressor.inspect.tensor_classifier import classify_weight
 from flagos_compressor.packing.autoawq import AutoAWQPacked, pack_autoawq_gemm
@@ -83,10 +84,11 @@ def _validate_fused_moe_selection(
     layer_name: str,
     layer: nn.Module,
     selected: set[str],
+    *,
+    calibrate_all_experts: bool,
 ) -> None:
     """A native runtime quantizes a routed expert unit as one closed set."""
-    from flagos_compressor.calibration.moe import LinearExperts2D
-
+    linearized = set()
     for root, module in layer.named_modules():
         if not isinstance(module, LinearExperts2D):
             continue
@@ -96,6 +98,7 @@ def _validate_fused_moe_selection(
             if name and isinstance(child, nn.Linear)
         }
         chosen = expert_linears & selected
+        linearized.update(chosen)
         if chosen and chosen != expert_linears:
             missing = sorted(expert_linears - chosen)
             raise ValueError(
@@ -103,12 +106,17 @@ def _validate_fused_moe_selection(
                 "Native calibrated runtimes require gate/up/down for every expert. "
                 f"First missing modules: {missing[:3]}"
             )
+    if calibrate_all_experts:
+        unsupported = (selected - linearized) & _routed_expert_linear_names(layer)
+        if unsupported:
+            raise ValueError(
+                "calibrate_all_experts requires LinearExperts2D for selected "
+                f"routed experts. Unsupported projection: {layer_name}.{min(unsupported)}"
+            )
 
 
 def _routed_expert_linear_names(layer: nn.Module) -> set[str]:
     """Return native and linearized routed projections, excluding shared experts."""
-    from flagos_compressor.calibration.moe import LinearExperts2D
-
     names = {
         name
         for name, module in layer.named_modules()
@@ -307,7 +315,10 @@ def _linear_settings(layer_name, layer, linears, policy):
         from flagos_compressor.calibration.plan import validate_layer_schemes
 
         validate_layer_schemes(layer_name, layer, settings)
-    _validate_fused_moe_selection(layer_name, layer, set(linears))
+    _validate_fused_moe_selection(
+        layer_name, layer, set(linears),
+        calibrate_all_experts=policy.calibration.calibrate_all_experts,
+    )
     return settings
 
 
@@ -389,7 +400,12 @@ def quantize_layer_gptq(
             for name in group
         ]
         try:
-            _run_samples(layer, samples, device)
+            with expert_calibration(
+                layer, group,
+                enabled=policy.calibration.calibrate_all_experts,
+                routed_rows=getattr(coverage, "routed_rows", None),
+            ):
+                _run_samples(layer, samples, device)
         finally:
             for handle in handles:
                 handle.remove()
@@ -553,7 +569,12 @@ def quantize_layer_autoround(
         else []
     )
     try:
-        fp_outputs = forward_layer_samples(layer, fp_samples, device=device)
+        with expert_calibration(
+            layer, linears,
+            enabled=policy.calibration.calibrate_all_experts,
+            routed_rows=getattr(coverage, "routed_rows", None),
+        ):
+            fp_outputs = forward_layer_samples(layer, fp_samples, device=device)
     finally:
         for handle in handles:
             handle.remove()
@@ -624,7 +645,11 @@ def quantize_layer_autoround(
     last_indices: list[int] = []
 
     try:
-        with torch.enable_grad():
+        with torch.enable_grad(), expert_calibration(
+            layer, linears,
+            enabled=policy.calibration.calibrate_all_experts,
+            routed_rows=getattr(coverage, "optimization_routed_rows", None),
+        ):
             for iteration in range(policy.autoround.iters):
                 optimizer.zero_grad(set_to_none=True)
                 indices = _sample_indices(
@@ -660,7 +685,9 @@ def quantize_layer_autoround(
         # The loss measured inside the loop belongs to the parameters before
         # ``optimizer.step``. Evaluate the final update explicitly so it can be
         # selected as the best state instead of being silently discarded.
-        with torch.no_grad():
+        with torch.no_grad(), expert_calibration(
+            layer, linears, enabled=policy.calibration.calibrate_all_experts
+        ):
             final_loss = _autoround_loss(
                 layer,
                 input_samples,
@@ -798,7 +825,15 @@ def quantize_layer_awq(
         ) for name in calls
     )
     try:
-        with discovery.capture(), scaling_check.capture_branches(layer):
+        with (
+            discovery.capture(),
+            scaling_check.capture_branches(layer),
+            expert_calibration(
+                layer, linears,
+                enabled=policy.calibration.calibrate_all_experts,
+                routed_rows=getattr(coverage, "routed_rows", None),
+            ),
+        ):
             _run_samples(layer, samples, device, before_forward=scaling_check.begin_sample,
                          after_forward=scaling_check.observe)
     finally:
@@ -822,7 +857,12 @@ def quantize_layer_awq(
     )
 
     try:
-        with AWQScaleTransaction(layer) as transaction:
+        with (
+            AWQScaleTransaction(layer) as transaction,
+            expert_calibration(
+                layer, linears, enabled=policy.calibration.calibrate_all_experts
+            ),
+        ):
             for mapping in mappings:
                 if mapping.input_name not in inputs:
                     continue

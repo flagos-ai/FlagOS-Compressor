@@ -131,9 +131,11 @@ Version 2 nests these fields under `calibration`:
 | `calibration.seed` | Sampling seed, default `42` |
 | `calibration.split` | Dataset split, default `train` |
 | `calibration.text_column` | Text field or dataset column, default `text` |
+| `calibration.calibrate_all_experts` | Run every selected linearized expert on all calibration tokens, default `false`. Override with `--calibrate-all-experts` or `--no-calibrate-all-experts` |
+| `calibration.unobserved_policy` | Use `error` (default) or `rtn` for routed projections with no input. Override with `--calibration-unobserved-policy` |
 | `calibration.trust_remote_code` | Whether remote code may be loaded for Transformers model and tokenizer loading, default `false` |
 
-The corresponding CLI options are `--calibration-data`, `--calibration-samples`, `--calibration-seq-length`, `--calibration-seed`, `--calibration-split`, `--calibration-text-column`, and `--trust-remote-code`. See [calibration](../how-to/calibrate-models.md) for accepted file shapes and routing coverage requirements.
+See the [CLI options](cli.md#calibration-options) and [calibration guide](../how-to/calibrate-models.md) for overrides, accepted file shapes and routing coverage requirements.
 
 ## Method mappings
 

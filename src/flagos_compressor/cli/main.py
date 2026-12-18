@@ -110,6 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
     quantize.add_argument("--calibration-split")
     quantize.add_argument("--calibration-text-column")
     quantize.add_argument(
+        "--calibrate-all-experts",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Run every linearized MoE expert on every calibration token, preserving Top-K outputs.",
+    )
+    quantize.add_argument(
         "--calibration-unobserved-policy",
         choices=["error", "rtn"],
         help="Zero-coverage routed experts: fail (default), or explicitly export RTN fallback weights.",
