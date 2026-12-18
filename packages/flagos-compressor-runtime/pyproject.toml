@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flagos-compressor-runtime"
+version = "0.1.0"
+description = "Optional Ascend and NVIDIA runtime for FlagOS-Compressor GPTQ-ABI checkpoints"
+requires-python = ">=3.11"
+dependencies = ["torch", "safetensors"]
+
+[project.scripts]
+flagos-compressor-runtime = "flagos_compressor_runtime.cli:main"
+
+[project.entry-points."vllm.general_plugins"]
+flagos_compressor = "flagos_compressor_runtime:register"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../../src"]
+testpaths = ["tests"]

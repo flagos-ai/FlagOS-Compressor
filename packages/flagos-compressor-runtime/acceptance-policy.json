@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-03",
+  "scope": {
+    "models": [
+      "Qwen3.6-27B",
+      "Qwen3.6-35B-A3B",
+      "DeepSeek-V4-Flash"
+    ],
+    "excluded_model_series": [
+      "Qwen3.5"
+    ],
+    "npu_case_matrix": "release-matrix.json",
+    "nvidia_cases": "All 10 cases in release-matrix.json; qualify each hardware independently"
+  },
+  "clarification": {
+    "source": "V2 inference and accuracy acceptance policy",
+    "core_datasets": "Choose one or two datasets",
+    "performance": "Compare before/after quantization; no numeric pass thresholds",
+    "mixed_precision": "No fixed compression or accuracy thresholds; investigate unreasonable results"
+  },
+  "accuracy": {
+    "dataset": "MMLU",
+    "split": "test",
+    "subjects": "all 57",
+    "few_shot": 5,
+    "few_shot_split": "dev",
+    "sampling": {
+      "temperature": 0,
+      "seed": 42,
+      "max_tokens": 1
+    },
+    "grading": "Argmax of first-step logprobs for the four single-token continuations space+A/B/C/D; retain all four raw logprobs and generated text. No constrained decoding or missing-score substitution.",
+    "int8_max_drop_pp": 1,
+    "int4_max_drop_pp": 3,
+    "prepared_dataset_sha256": "3513c36e2112d6260a005492d2f93c006a13597fbe26d7042b9639521aa75103",
+    "verified_max_prompt_tokens_qwen36_27b": 3138,
+    "over_4088_tokens_qwen36_27b": 0,
+    "scoring_method": "choice_logprobs_v1",
+    "reference": "https://github.com/hendrycks/test/blob/master/evaluate.py",
+    "qwen36_choice_token_ids": [
+      357,
+      417,
+      351,
+      414
+    ],
+    "previous_generation_runs": "8-token generated-answer probes are diagnostic only; do not combine their scores or timings with choice-logprob evaluation.",
+    "model_tokenization_evidence": "the separate V2 validation archive",
+    "deepseek_choice_token_ids": [
+      334,
+      406,
+      345,
+      420
+    ],
+    "verified_max_prompt_tokens_deepseek": 3056,
+    "questions": 14042,
+    "subject_count": 57
+  },
+  "calibration": {
+    "dataset": "Salesforce/wikitext",
+    "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+    "configuration": "wikitext-2-raw-v1",
+    "split": "train",
+    "examples": 256,
+    "sequence_length": 2048,
+    "seed": 42,
+    "unobserved_policy": "error",
+    "note": "Current producer counts accepted source texts, then packs token blocks. Record actual sample_blocks and input rows, not 256 assumed blocks.",
+    "prepared_dataset_sha256": "aba6de4e71b2acd316225e91837d3bf24fe8dda2375e50bdd150a2881766aaa6",
+    "observed_qwen36_sample_blocks": 13,
+    "observed_qwen36_input_tokens": 26624,
+    "case_overrides": {
+      "Qwen3.6-35B-A3B": {
+        "examples": 1024,
+        "reason": "Full 256-text AWQ run stopped at layer 9: expert 98 had zero observations. Increase calibration coverage; retain error on unobserved modules.",
+        "specific_cases": {
+          "gptq_INT8_and_mixed": {
+            "examples": 384,
+            "reason": "1024/4096 WikiText-only attempts failed. Diverse domains cover the previously missed layer14 expert93 in BF16; complete quantized-prefix coverage remains required.",
+            "status": "full BF16 route diagnosis passed; strict full quantized-prefix calibration running",
+            "latest_failure": "4096 WikiText records/217 blocks still missed layer 14 expert 93 gate/up in both runs; no artifact or RTN.",
+            "dataset": "Pinned wiki/python/math training-text windows tokenized with the Qwen35 tokenizer",
+            "prepared_dataset_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+            "sample_blocks": 180,
+            "input_tokens": 368640,
+            "evidence": "the separate V2 validation archive",
+            "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
+          },
+          "awq_INT4": {
+            "examples": 384,
+            "reason": "4096 WikiText texts / 217 blocks completed layer14 but missed layer15 expert162 down/gate/up. Retry AWQ using frozen wiki/python/math 384 windows / 180 blocks / 368640 tokens, retaining exact power-of-two scaling and unobserved_policy=error. Full 40-layer BF16 route coverage is diagnostic only; quantized-prefix coverage remains mandatory.",
+            "dataset": "Pinned wiki/python/math training-text windows tokenized with the Qwen35 tokenizer",
+            "prepared_dataset_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+            "sample_blocks": 180,
+            "input_tokens": 368640,
+            "status": "strict AWQ domain retry prepared after terminal WikiText failure",
+            "evidence": "the separate V2 validation archive",
+            "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
+          },
+          "gptq_INT4": {
+            "examples": 384,
+            "reason": "1024/4096 WikiText-only attempts failed. Diverse domains cover the previously missed layer14 expert93 in BF16; complete quantized-prefix coverage remains required.",
+            "status": "strict domain retry running after verified terminal WikiText failure",
+            "latest_failure": "4096 WikiText records/217 blocks missed layer14 expert93 gate/up; failed at 2026-11-26 17:04:34 UTC without export or RTN.",
+            "dataset": "Pinned wiki/python/math training-text windows tokenized with the Qwen35 tokenizer",
+            "prepared_dataset_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+            "sample_blocks": 180,
+            "input_tokens": 368640,
+            "evidence": "the separate V2 validation archive",
+            "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
+          },
+          "autoround_INT4": {
+            "examples": 384,
+            "dataset": "Pinned wiki/python/math training-text windows tokenized with the Qwen35 tokenizer",
+            "prepared_dataset_sha256": "59410521ff43959f80b30d46e1cac48de1b4e2027c826e9557e9a4b26cf4cb46",
+            "sample_blocks": 180,
+            "input_tokens": 368640,
+            "iterations": 200,
+            "reason": "1024 WikiText texts / 54 blocks failed at layer14 expert93 down/gate/up with zero routed inputs. Retry native AutoRound with frozen wiki/python/math 384 windows / 180 blocks / 368640 tokens; retain 200 iterations and unobserved_policy=error. Full BF16 coverage is diagnostic only; post-quantization coverage remains required.",
+            "status": "strict native AutoRound domain retry prepared after terminal WikiText failure"
+          }
+        }
+      },
+      "DeepSeek-V4-Flash": {
+        "examples": 384,
+        "dataset": "Pinned wiki/python/math training-text windows; profiles/deepseek-calibration-corpora.json",
+        "prepared_dataset_sha256": "58895f7ca02e736d6091aaf1217a686ab84ff7b29b26cd1645db2d51b2855068",
+        "sample_blocks": 178,
+        "input_tokens": 364544,
+        "reason": "4096 WikiText records still missed layer 3 expert 58 gate/up. Three independent domains observed all 3100 selected modules in the first four BF16 layers. New strict full calibration is running; complete post-quantization expert coverage remains required.",
+        "evidence": "the separate V2 validation archive",
+        "evidence_note": "Summary only; full calibration evidence is retained in the separate archive."
+      }
+    }
+  },
+  "compression": {
+    "scope": "Actual same-scope BF16 safetensors files, preserving text/vision/tied-weight semantics",
+    "int8_min_reduction": 0.4,
+    "int4_min_reduction": 0.6
+  },
+  "performance": {
+    "mode": "comparison_only",
+    "numeric_pass_thresholds": null,
+    "required_metrics": [
+      "output_tokens_per_second",
+      "p50_ttft_s",
+      "p95_ttft_s",
+      "p50_latency_s",
+      "p95_latency_s",
+      "peak_device_memory_bytes"
+    ],
+    "required_controls": [
+      "same_dataset_and_token_lengths",
+      "same_TP_and_devices",
+      "same_context_limit",
+      "same_concurrency",
+      "same_execution_mode",
+      "same_KV_cache_budget"
+    ],
+    "concurrency": [
+      1,
+      4
+    ],
+    "native_execution_evidence_required": true,
+    "qwen_executor": {
+      "tensor_parallel_size": 2,
+      "max_model_len": 4096,
+      "mode": "eager",
+      "kv_cache_memory_bytes_per_rank": 4294967296
+    },
+    "input_tokens": [
+      256,
+      2048
+    ],
+    "output_tokens": 128,
+    "requests_per_profile": 32,
+    "prompt_preparation": "scripts/prepare_performance.py; fixed natural-text token-ID prompts, validated against API input token usage"
+  },
+  "mixed_precision": {
+    "numeric_pass_thresholds": null,
+    "required_comparisons": [
+      "BF16"
+    ],
+    "required_evidence": [
+      "per_module_bitwidths_and_retained_high_precision_modules",
+      "actual_file_bytes",
+      "same_core_task_accuracy",
+      "sensitivity_experiments",
+      "calibration_and_expert_coverage"
+    ],
+    "review": "Review actual mixed/BF16 file and core-task differences, byte-weighted payload accounting and retained-precision choices. Use full uniform references when included in the model release scope. Investigate unexplained regressions, missing modules or unexpected file growth; no numeric mixed threshold.",
+    "model_comparisons": {
+      "Qwen3.6-35B-A3B": {
+        "mode": "uniform_full_models",
+        "references": [
+          "uniform_INT4",
+          "uniform_INT8"
+        ],
+        "scope": "Reuse uniform cases already included in the release matrix"
+      },
+      "DeepSeek-V4-Flash": {
+        "mode": "paired_module_controls",
+        "references": [
+          "attention INT4/INT8 output errors",
+          "routed/shared expert INT4/INT8 output errors"
+        ],
+        "scope": "Full mixed/BF16 core task comparison, actual file bytes, and independently measured module sensitivity. Uniform payload estimates are not model files or full-model accuracy scores; no extra uniform DeepSeek release cases."
+      }
+    }
+  },
+  "status": "inference_accuracy_qualified_on_recorded_profiles; overall_release_requires_separate_evidence"
+}

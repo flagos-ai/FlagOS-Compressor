@@ -1,0 +1,16 @@
+{
+  "image": "harbor.baai.ac.cn/plugin/vllm-plugin-fl-ascend:vllm0.32.0-a3-release-20261116-gems622f5bf-89bccfcc5fbe@sha256:399c559414e6c38a42f0876794b2366077377440de54722e901af5a79fc03e27",
+  "fl_repository": "https://github.com/flagos-ai/vllm-plugin-FL",
+  "fl_commit": "4856534d270b96117c96d309a95ed9050417b9f5",
+  "fl_wheel_version": "0.5.0.dev0+g4856534",
+  "vllm_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+  "compressor_base": "56c12eb5ced93a076ff9838f285398b1dc8fb14c",
+  "compressor_pr": "https://github.com/flagos-ai/FlagOS-Compressor/pull/17",
+  "torch": "2.10.0+cpu",
+  "torch_npu": "2.10.0",
+  "transformers": "5.17.0",
+  "cann": "9.0.0",
+  "triton": "3.5.1",
+  "flaggems_vllm_commit": "622f5bf0e476dcdb861e50ea49cc94b0852c2619",
+  "required_core_changes": "V2 quantization/export fixes accompanying this adapter"
+}

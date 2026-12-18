@@ -1,0 +1,25 @@
+{
+  "purpose": "Independent code and math training corpora for calibration route-coverage diagnosis; no release claim",
+  "sources": [
+    {
+      "repo": "codeparrot/codeparrot-clean",
+      "revision": "35a59fb025bc0a102f7d96eac09d145b896d487b",
+      "split": "train",
+      "file": "file-000000000001.json.gz",
+      "url": "https://huggingface.co/datasets/codeparrot/codeparrot-clean/resolve/35a59fb025bc0a102f7d96eac09d145b896d487b/file-000000000001.json.gz",
+      "domain": "python",
+      "bytes": 246127841,
+      "sha256": "3726a0239b5cb7d0ef3ea36886c533d0becc7404217763015559edb546d53c94"
+    },
+    {
+      "repo": "open-web-math/open-web-math",
+      "revision": "fde8ef8de2300f5e778f56261843dab89f230815",
+      "split": "train",
+      "file": "data/train-00000-of-00114-5a023365406cb9c4.parquet",
+      "url": "https://huggingface.co/datasets/open-web-math/open-web-math/resolve/fde8ef8de2300f5e778f56261843dab89f230815/data/train-00000-of-00114-5a023365406cb9c4.parquet",
+      "domain": "math",
+      "bytes": 236268485,
+      "sha256": "18d7ef70a6ef61f09c020950626d7e6e61d1300f3f85beddbd3b3c6801071a41"
+    }
+  ]
+}

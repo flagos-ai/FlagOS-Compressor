@@ -1,0 +1,32 @@
+{
+  "case": "qwen3.6-27b-gptq-w4",
+  "platform": "cuda",
+  "policy": "../acceptance-policy.json",
+  "matrix": "../release-matrix.json",
+  "environment": "/work/cuda-doctor-final.json",
+  "artifact": "/work/artifacts/qwen36-27b-gptq-w4/runtime-artifact.json",
+  "baseline_artifact": "/work/baselines/Qwen3.6-27B-bf16/baseline-identity.json",
+  "same_scope": "/work/qwen27-gptq-same-scope.json",
+  "dataset": "/work/mmlu-5shot.jsonl",
+  "baseline_accuracy": "/work/mmlu-qwen27-bf16-choices.json",
+  "candidate_accuracy": "/work/mmlu-qwen27-gptq-choices.json",
+  "audit_dir": "/work/qwen27-gptq-runtime-audit",
+  "performance": [
+    {
+      "baseline": "/work/performance-qwen27-bf16-in256-out128-c1.json",
+      "candidate": "/work/performance-qwen27-gptq-in256-out128-c1.json"
+    },
+    {
+      "baseline": "/work/performance-qwen27-bf16-in256-out128-c4.json",
+      "candidate": "/work/performance-qwen27-gptq-in256-out128-c4.json"
+    },
+    {
+      "baseline": "/work/performance-qwen27-bf16-in2048-out128-c1.json",
+      "candidate": "/work/performance-qwen27-gptq-in2048-out128-c1.json"
+    },
+    {
+      "baseline": "/work/performance-qwen27-bf16-in2048-out128-c4.json",
+      "candidate": "/work/performance-qwen27-gptq-in2048-out128-c4.json"
+    }
+  ]
+}
