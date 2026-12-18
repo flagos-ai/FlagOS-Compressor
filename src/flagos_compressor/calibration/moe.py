@@ -23,6 +23,19 @@ _ACTIVE_BANKS: ContextVar[dict[nn.Module, list[int]] | None] = ContextVar(
 
 
 @contextmanager
+def route_count_attempt() -> Iterator[None]:
+    """Discard partial route counts when a microbatch has to be retried."""
+    banks = _ACTIVE_BANKS.get()
+    previous = [(rows, rows.copy()) for rows in banks.values()] if banks else []
+    try:
+        yield
+    except Exception:
+        for rows, snapshot in previous:
+            rows[:] = snapshot
+        raise
+
+
+@contextmanager
 def expert_calibration(
     layer: nn.Module,
     projections: Collection[str],
@@ -207,12 +220,14 @@ class LinearExperts2D(nn.ModuleList):
         top_k_index: torch.Tensor,
         top_k_weights: torch.Tensor,
     ) -> torch.Tensor:
-        execution = getattr(self, "_calibration_execution", None)
-        if execution is not None:
-            return execution.experts(self, hidden_states, top_k_index, top_k_weights)
-        final = torch.zeros_like(hidden_states)
         active = _ACTIVE_BANKS.get()
         routed = active.get(self) if active else None
+        execution = getattr(self, "_calibration_execution", None)
+        if execution is not None:
+            return execution.experts(
+                self, hidden_states, top_k_index, top_k_weights, routed_rows=routed
+            )
+        final = torch.zeros_like(hidden_states)
         # Preserve the slot-major order of the original one-hot mask without
         # allocating [tokens, top_k, experts] or synchronizing for each expert.
         ids = top_k_index.t().reshape(-1).long()

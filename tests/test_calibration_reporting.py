@@ -129,6 +129,43 @@ def test_all_experts_rejects_unsupported_selected_native_banks(tmp_path, method)
         run_case(tmp_path, method, expert_layout="native", calibrate_all=True)
 
 
+@pytest.mark.parametrize("during_optimization", [False, True])
+def test_all_experts_drops_partial_route_counts_on_oom(tmp_path, during_optimization):
+    from flagos_compressor.calibration.parallel import CalibrationExecution
+
+    layer = RoutedBlock(only_first=True)
+    execution = CalibrationExecution(("cpu",), batch_size=2, expert_chunk_size=1)
+    policy = QuantizationPolicy(
+        selections=("moe.routed",), method="autoround", group_size=8,
+        calibration=CalibrationPolicy(calibrate_all_experts=True),
+        autoround=AutoRoundPolicy(iters=2, batch_size=2),
+    )
+    failed = False
+
+    def fail_once(_layer, _args, _output):
+        nonlocal failed
+        if not failed and torch.is_grad_enabled() == during_optimization:
+            failed = True
+            raise torch.OutOfMemoryError("simulated after expert forwards")
+
+    path = tmp_path / "coverage.json"
+    try:
+        with layer.register_forward_hook(fail_once):
+            quantize_model_sequential(
+                [("model.layers.0", layer)],
+                [((torch.randn(1, 6, 8),), {}) for _ in range(2)],
+                policy, device=torch.device("cpu"), report_path=path, execution=execution,
+            )
+        assert failed and execution.batch_size == 1
+    finally:
+        execution.close()
+    record = json.loads(path.read_text())["layers"][0]
+    assert set(record["input_rows"].values()) == {12}
+    assert sorted(record["routed_rows"].values()) == [0] * 3 + [12] * 3
+    assert set(record["optimization_input_rows"].values()) == {24}
+    assert sorted(record["optimization_routed_rows"].values()) == [0] * 3 + [24] * 3
+
+
 @pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
 @pytest.mark.parametrize("expert_layout", ["fused", "native", "native_empty"])
 def test_report_counts_routed_tokens_without_optimizer_repetitions(

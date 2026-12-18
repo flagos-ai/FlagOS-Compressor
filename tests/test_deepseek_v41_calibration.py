@@ -13,6 +13,7 @@ from flagos_compressor.calibration.modeling import (
     forward_layer_samples,
 )
 from flagos_compressor.calibration.moe import linearize_fused_experts
+from flagos_compressor.calibration.parallel import CalibrationExecution
 from flagos_compressor.calibration.runner import quantize_model_sequential
 from flagos_compressor.core.policy import (
     AWQPolicy,
@@ -106,9 +107,18 @@ def test_v41_replay_matches_whole_model_for_each_sample_and_layer(tiny_v41):
             torch.testing.assert_close(args[:2], reference, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
+@pytest.mark.parametrize(
+    ("method", "parallel"),
+    [
+        ("gptq", False),
+        ("awq", False),
+        ("autoround", False),
+        ("awq", True),
+        ("autoround", True),
+    ],
+)
 def test_v41_all_experts_reaches_cold_projections_across_layers(
-    tiny_v41, method, tmp_path
+    tiny_v41, method, parallel, tmp_path
 ):
     model, batches = tiny_v41
     layers = decoder_layers(model)
@@ -128,16 +138,23 @@ def test_v41_all_experts_reaches_cold_projections_across_layers(
         autoround=AutoRoundPolicy(iters=2, batch_size=1),
     )
     path = tmp_path / "coverage.json"
-    results = quantize_model_sequential(
-        layers, samples, policy, device=CPU, report_path=path
-    )
+    with ExitStack() as stack:
+        execution = None
+        if parallel:
+            execution = CalibrationExecution(
+                ("cpu:0", "cpu:1"), batch_size=2, expert_chunk_size=2
+            )
+            stack.callback(execution.close)
+        results = quantize_model_sequential(
+            layers, samples, policy, device=CPU, report_path=path, execution=execution
+        )
+        assert torch.isfinite(model(**batches[0], use_cache=False).logits).all()
     assert len(results) == 5 * 4 * 3
     report = json.loads(path.read_text())
     assert report["fallback_modules"] == 0
     for record in report["layers"]:
         assert set(record["input_rows"].values()) == {24}
         assert sorted(record["routed_rows"].values()) == [0] * 6 + [24] * 6
-    assert torch.isfinite(model(**batches[0], use_cache=False).logits).all()
 
 
 def test_v41_fp32_norm_preserves_bf16_activations_and_gradients(tiny_v41):

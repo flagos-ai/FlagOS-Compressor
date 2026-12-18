@@ -77,7 +77,9 @@ Use a Transformers build that provides `DeepseekV41DecoderLayer` and keep
 Engram lookups synchronous during calibration. The runner captures the
 gathered rows once per sample and passes each layer its own rows, residual
 streams, mixing coefficients, token mask and shared attention state. This
-applies with either expert calibration setting.
+applies with either expert calibration setting. When using
+`--calibration-devices`, V4.1 distributes experts across devices and replays
+one sample at a time to keep the shared attention state separate.
 
 ## Run a local-file calibration
 

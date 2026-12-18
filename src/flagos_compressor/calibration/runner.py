@@ -26,8 +26,13 @@ from flagos_compressor.calibration.modeling import (
     forward_layer_samples,
     move_to_device,
     prepare_forward_kwargs,
+    use_batched_replay,
 )
-from flagos_compressor.calibration.moe import LinearExperts2D, expert_calibration
+from flagos_compressor.calibration.moe import (
+    LinearExperts2D,
+    expert_calibration,
+    route_count_attempt,
+)
 from flagos_compressor.core.policy import QuantizationPolicy
 from flagos_compressor.inspect.tensor_classifier import classify_weight
 from flagos_compressor.packing.autoawq import AutoAWQPacked, pack_autoawq_gemm
@@ -489,7 +494,7 @@ def _autoround_loss(
     device: torch.device,
     backward: bool,
 ) -> float:
-    if getattr(layer, "_calibration_execution", None) is not None:
+    if use_batched_replay(layer):
         from .parallel import batched_loss
 
         return batched_loss(
@@ -691,14 +696,15 @@ def quantize_layer_autoround(
                         for name, w in wrappers.items()
                     }
                     try:
-                        loss_value = _autoround_loss(
-                            layer,
-                            input_samples,
-                            fp_outputs,
-                            indices,
-                            device=device,
-                            backward=True,
-                        )
+                        with route_count_attempt():
+                            loss_value = _autoround_loss(
+                                layer,
+                                input_samples,
+                                fp_outputs,
+                                indices,
+                                device=device,
+                                backward=True,
+                            )
                         break
                     except Exception as error:
                         from .parallel import is_oom, empty_devices

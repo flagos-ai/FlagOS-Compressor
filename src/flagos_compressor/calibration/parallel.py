@@ -10,7 +10,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from .moe import LinearExperts2D
+from .moe import LinearExperts2D, route_count_attempt
 from ..quantizers.autoround import AutoRoundLinear, fake_quantize_symmetric
 
 logger = logging.getLogger(__name__)
@@ -150,19 +150,29 @@ def _group_linear(modules, padded, counts):
     return output
 
 
-def _expert_chunk(experts, hidden, counts):
-    """Pack variable routed token counts and execute three batched matmuls."""
-    maximum = max(counts)
-    device = hidden.device
-    index = torch.cat(
-        [torch.arange(n, device=device) + i * maximum for i, n in enumerate(counts)]
-    )
-    padded = hidden.new_zeros((len(experts) * maximum, hidden.shape[-1]))
-    padded = padded.index_copy(0, index, hidden).reshape(len(experts), maximum, -1)
-    offset = 0
-    for expert, count in zip(experts, counts):
-        _pre_hooks(expert, hidden[offset : offset + count])
-        offset += count
+def _expert_chunk(experts, hidden, counts, routed_tokens=None):
+    """Run the expert matmuls and return only the original Top-K assignments."""
+    if routed_tokens is None:
+        maximum = max(counts)
+        device = hidden.device
+        index = torch.cat(
+            [torch.arange(n, device=device) + i * maximum for i, n in enumerate(counts)]
+        )
+        padded = hidden.new_zeros((len(experts) * maximum, hidden.shape[-1]))
+        padded = padded.index_copy(0, index, hidden).reshape(len(experts), maximum, -1)
+    else:
+        # Share one copy of the full batch per device. Select routed outputs
+        # after the down projection, even for chunks with zero assignments.
+        padded = hidden.expand(len(experts), -1, -1)
+        index = torch.cat(
+            [
+                tokens + i * hidden.shape[0]
+                for i, tokens in enumerate(routed_tokens.split(counts))
+            ]
+        )
+        counts = [hidden.shape[0]] * len(experts)
+    for i, (expert, count) in enumerate(zip(experts, counts)):
+        _pre_hooks(expert, padded[i, :count])
     if not all(hasattr(e, "gate_proj") for e in experts):
         raise NotImplementedError(
             "Grouped calibration currently requires gated experts"
@@ -171,14 +181,9 @@ def _expert_chunk(experts, hidden, counts):
     up = _group_linear([e.up_proj for e in experts], padded, counts)
     activated = experts[0].apply_gate(torch.cat((gate, up), dim=-1))
     output = _group_linear([e.down_proj for e in experts], activated, counts)
-    selected = output.flatten(0, 1).index_select(0, index)
-    offset = 0
-    for expert, count in zip(experts, counts):
-        _post_hooks(
-            expert, hidden[offset : offset + count], selected[offset : offset + count]
-        )
-        offset += count
-    return selected
+    for i, (expert, count) in enumerate(zip(experts, counts)):
+        _post_hooks(expert, padded[i, :count], output[i, :count])
+    return output.flatten(0, 1).index_select(0, index)
 
 
 @dataclass
@@ -259,7 +264,16 @@ class CalibrationExecution:
         return {name: results[name] for name, _ in items}
 
     def _shard(
-        self, module, start, stop, hidden, route_weights, counts, enabled, destination
+        self,
+        module,
+        start,
+        stop,
+        hidden,
+        route_weights,
+        counts,
+        enabled,
+        destination,
+        routed_tokens=None,
     ):
         device = torch.device(destination)
         if device.type != "cpu":
@@ -267,26 +281,34 @@ class CalibrationExecution:
         with torch.set_grad_enabled(enabled):
             hidden = hidden.to(device)
             route_weights = route_weights.to(device)
+            if routed_tokens is not None:
+                routed_tokens = routed_tokens.to(device)
             outputs = []
             cursor = 0
             for begin in range(start, stop, self.expert_chunk_size):
                 end = min(begin + self.expert_chunk_size, stop)
-                active = [i for i in range(begin, end) if counts[i]]
+                active = [
+                    i
+                    for i in range(begin, end)
+                    if counts[i] or routed_tokens is not None
+                ]
                 length = sum(counts[i] for i in active)
-                if not length:
+                if not active:
                     continue
+                rows = slice(cursor, cursor + length)
                 result = _expert_chunk(
                     [module[i] for i in active],
-                    hidden[cursor : cursor + length],
+                    hidden[rows] if routed_tokens is None else hidden,
                     [counts[i] for i in active],
+                    None if routed_tokens is None else routed_tokens[rows],
                 )
-                outputs.append(result * route_weights[cursor : cursor + length, None])
+                outputs.append(result * route_weights[rows, None])
                 cursor += length
             if not outputs:
                 return hidden.new_empty((0, hidden.shape[-1]))
             return torch.cat(outputs, dim=0)
 
-    def experts(self, module, hidden, indices, weights):
+    def experts(self, module, hidden, indices, weights, *, routed_rows=None):
         if indices.shape != weights.shape or indices.shape[0] != hidden.shape[0]:
             raise ValueError("Expert routing shape mismatch")
         tokens, topk = indices.shape
@@ -296,7 +318,12 @@ class CalibrationExecution:
         sort_key = flat * flat.numel() + (ordinal % topk) * tokens + ordinal // topk
         order = torch.argsort(sort_key)
         counts = torch.bincount(flat, minlength=len(module)).cpu().tolist()
-        sorted_hidden = hidden.index_select(0, order // topk)
+        sorted_tokens = order // topk
+        if routed_rows is None:
+            sorted_hidden = hidden.index_select(0, sorted_tokens)
+        else:
+            for i, count in enumerate(counts):
+                routed_rows[i] += count
         sorted_weights = weights.reshape(-1).index_select(0, order)
         width = (len(module) + len(self.devices) - 1) // len(self.devices)
         jobs = []
@@ -307,15 +334,17 @@ class CalibrationExecution:
             if start >= stop:
                 continue
             count = sum(counts[start:stop])
+            rows = slice(offset, offset + count)
             args = (
                 module,
                 start,
                 stop,
-                sorted_hidden[offset : offset + count],
-                sorted_weights[offset : offset + count],
+                sorted_hidden[rows] if routed_rows is None else hidden,
+                sorted_weights[rows],
                 counts,
                 enabled,
                 destination,
+                None if routed_rows is None else sorted_tokens[rows],
             )
             jobs.append(
                 self._pool.submit(self._shard, *args)
@@ -417,16 +446,17 @@ def batched_forward_samples(layer, samples, *, device, coverage=None):
         retry = False
         try:
             args, kwargs, sizes = merge_samples(chunk)
-            output = (
-                _hidden_output(
-                    layer(
-                        *move_to_device(args, device),
-                        **prepare_forward_kwargs(layer, kwargs, device),
+            with route_count_attempt():
+                output = (
+                    _hidden_output(
+                        layer(
+                            *move_to_device(args, device),
+                            **prepare_forward_kwargs(layer, kwargs, device),
+                        )
                     )
+                    .detach()
+                    .cpu()
                 )
-                .detach()
-                .cpu()
-            )
         except Exception as error:
             if not is_oom(error) or execution.batch_size <= 1:
                 raise

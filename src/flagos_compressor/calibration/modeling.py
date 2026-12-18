@@ -252,7 +252,7 @@ def forward_layer_samples(
 
     outputs: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     place_layer(layer, device)
-    if getattr(layer, "_calibration_execution", None) is not None:
+    if use_batched_replay(layer):
         return batched_forward_samples(layer, samples, device=device, coverage=coverage)
     for args, kwargs in samples:
         moved_args = move_to_device(args, device)
@@ -269,6 +269,14 @@ def forward_layer_samples(
             hidden = output.last_hidden_state
         outputs.append(((hidden.detach().cpu(),), kwargs))
     return outputs
+
+
+def use_batched_replay(layer: nn.Module) -> bool:
+    # V4.1 carries sample-specific Engram rows and mutable shared attention
+    # state. Replay samples independently while still sharding the experts.
+    return getattr(layer, "_calibration_execution", None) is not None and not (
+        deepseek_v41.is_v41_decoder(layer)
+    )
 
 
 __all__ = [
