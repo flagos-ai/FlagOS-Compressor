@@ -527,6 +527,7 @@ def _build_autoround_policy(
             "momentum",
             "enable_minmax_tuning",
             "enable_quantized_input",
+            "low_memory",
             "official_config",
         },
     )
@@ -552,9 +553,7 @@ def _build_autoround_policy(
         iters=int(value("autoround_iters", "iters", 200)),
         lr=float(learning_rate) if learning_rate is not None else None,
         minmax_lr=(
-            float(minmax_learning_rate)
-            if minmax_learning_rate is not None
-            else None
+            float(minmax_learning_rate) if minmax_learning_rate is not None else None
         ),
         batch_size=int(value("autoround_batch_size", "batch_size", 8)),
         gradient_accumulate_steps=int(
@@ -565,6 +564,7 @@ def _build_autoround_policy(
             )
         ),
         momentum=float(value("autoround_momentum", "momentum", 0.0)),
+        low_memory=bool(value("autoround_low_memory", "low_memory", False)),
         enable_minmax_tuning=bool(
             value(
                 "autoround_minmax_tuning",

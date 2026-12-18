@@ -110,6 +110,18 @@ def build_parser() -> argparse.ArgumentParser:
     quantize.add_argument("--calibration-split")
     quantize.add_argument("--calibration-text-column")
     quantize.add_argument(
+        "--calibration-devices",
+        nargs="+",
+        metavar="DEVICE",
+        help="Expert-parallel AWQ/AutoRound calibration devices.",
+    )
+    quantize.add_argument("--calibration-microbatch-size", type=int, default=8)
+    quantize.add_argument("--calibration-expert-chunk-size", type=int, default=16)
+    quantize.add_argument(
+        "--calibration-checkpoint-dir",
+        help="Save/resume atomic per-layer calibration checkpoints.",
+    )
+    quantize.add_argument(
         "--calibration-unobserved-policy",
         choices=["error", "rtn"],
         help="Zero-coverage routed experts: fail (default), or explicitly export RTN fallback weights.",
@@ -171,6 +183,12 @@ def build_parser() -> argparse.ArgumentParser:
     quantize.add_argument("--autoround-batch-size", type=int)
     quantize.add_argument("--autoround-gradient-accumulate-steps", type=int)
     quantize.add_argument("--autoround-momentum", type=float)
+    quantize.add_argument(
+        "--autoround-low-memory",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Recompute quantized linears and accumulate AutoRound gradients on CPU.",
+    )
     quantize.add_argument(
         "--autoround-minmax-tuning",
         action=argparse.BooleanOptionalAction,

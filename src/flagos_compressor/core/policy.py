@@ -95,6 +95,7 @@ class AutoRoundPolicy:
     momentum: float = 0.0
     enable_minmax_tuning: bool = True
     enable_quantized_input: bool = True
+    low_memory: bool = False
 
     def __post_init__(self) -> None:
         if self.iters <= 0:
