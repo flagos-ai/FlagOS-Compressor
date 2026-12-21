@@ -14,6 +14,10 @@ import math
 import torch
 
 
+class HessianNotPositiveDefiniteError(RuntimeError):
+    """The damped calibration Hessian could not be factored."""
+
+
 @dataclass(frozen=True)
 class GPTQResult:
     weight: torch.Tensor
@@ -132,7 +136,7 @@ def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
             else torch.linalg.cholesky(reversed_hessian)
         )
     except torch.linalg.LinAlgError as exc:
-        raise RuntimeError(
+        raise HessianNotPositiveDefiniteError(
             "GPTQ Hessian is not positive definite; increase damp_percent or "
             "use more calibration samples"
         ) from exc
@@ -155,7 +159,16 @@ def _inverse_hessian_factor(hessian: torch.Tensor) -> torch.Tensor:
 class GPTQQuantizer:
     """Collect a Linear input Hessian and quantize one 2D weight matrix."""
 
-    def __init__(self, weight: torch.Tensor, *, bits: int = 4, symmetric: bool = True):
+    def __init__(
+        self,
+        weight: torch.Tensor,
+        *,
+        bits: int = 4,
+        symmetric: bool = True,
+        hessian_dtype: torch.dtype = torch.float32,
+    ):
+        if hessian_dtype not in (torch.float32, torch.float64):
+            raise ValueError("GPTQ Hessian requires float32 or float64")
         if weight.dim() != 2:
             raise ValueError(f"GPTQ requires a 2D weight, got {weight.dim()}D")
         if bits not in {4, 8}:
@@ -166,7 +179,7 @@ class GPTQQuantizer:
         self.columns = int(weight.shape[1])
         self.hessian = torch.zeros(
             (self.columns, self.columns),
-            dtype=torch.float32,
+            dtype=hessian_dtype,
             device=weight.device,
         )
         self.num_samples = 0
@@ -191,7 +204,7 @@ class GPTQQuantizer:
         new_total = self.num_samples + batch_samples
         self.hessian.mul_(self.num_samples / new_total)
         self.num_samples = new_total
-        normalized = math.sqrt(2 / self.num_samples) * inputs.float()
+        normalized = math.sqrt(2 / self.num_samples) * inputs.to(self.hessian.dtype)
         self.hessian.add_(normalized.matmul(normalized.t()))
 
     @torch.no_grad()
@@ -245,7 +258,8 @@ class GPTQQuantizer:
         damp = damp_percent * torch.mean(torch.diag(hessian))
         diagonal = torch.arange(self.columns, device=weight.device)
         hessian[diagonal, diagonal] += damp
-        hessian_inverse = _inverse_hessian_factor(hessian)
+        # A higher-precision factorization still feeds FP32 weight updates.
+        hessian_inverse = _inverse_hessian_factor(hessian).to(weight.dtype)
 
         quantized = torch.zeros_like(weight)
         current_params: tuple[torch.Tensor, torch.Tensor] | None = None
@@ -314,4 +328,4 @@ class GPTQQuantizer:
         )
 
 
-__all__ = ["GPTQQuantizer", "GPTQResult"]
+__all__ = ["GPTQQuantizer", "GPTQResult", "HessianNotPositiveDefiniteError"]
