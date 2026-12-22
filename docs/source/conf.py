@@ -86,13 +86,13 @@ html_theme_options = {
         '<span class="flagos-banner-en">'
         "This documentation is available for AI agents via llms.txt. "
         "Give your agent: "
-        '<code class="flagos-llms-url">https://flagos-compressor.readthedocs.io/en/latest/llms.txt</code>'
+        '<code class="flagos-llms-url">https://docs.flagos.io/projects/FlagOS-Compressor/en/latest/llms.txt</code>'
         '<button class="flagos-copy-btn" aria-label="Copy URL">Copy</button>'
         "</span>"
         '<span class="flagos-banner-zh">'
         "本文档已支持 AI 智能体读取（llms.txt）。"
         "将以下地址告知你的智能体："
-        '<code class="flagos-llms-url">https://flagos-compressor.readthedocs.io/zh-CN/latest/llms.txt</code>'
+        '<code class="flagos-llms-url">https://docs.flagos.io/projects/FlagOS-Compressor/zh-CN/latest/llms.txt</code>'
         '<button class="flagos-copy-btn" aria-label="复制链接">复制</button>'
         "</span>"
     ),
