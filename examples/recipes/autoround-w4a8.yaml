@@ -4,8 +4,7 @@
 version: 2
 method: autoround
 format: gptq
-bits: 4
-activation_bits: 8
+scheme: W4A8  # Equivalent to bits=4 and activation_bits=8
 strategy: group
 group_size: 128
 select:

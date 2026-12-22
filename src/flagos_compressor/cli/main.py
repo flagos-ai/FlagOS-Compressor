@@ -63,6 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("REGEX[=WEIGHT_FORMAT]", "KEY=VALUE"),
     )
     quantize.add_argument("--exclude-name", action="append", metavar="REGEX")
+    quantize.add_argument(
+        "--scheme",
+        help="AutoRound shorthand for --bits and --activation-bits, e.g. W4A8.",
+    )
     quantize.add_argument("--bits", type=int, choices=[4, 8], default=None)
     quantize.add_argument(
         "--activation-bits",
@@ -71,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Activation bit width (default 16). Use 8 for dynamic per-token "
-            "INT8 with groupwise AutoRound W4 or channelwise MSE W8."
+            "INT8 with groupwise AutoRound W4/W8 or channelwise MSE W8."
         ),
     )
     quantize.add_argument(

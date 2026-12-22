@@ -55,11 +55,18 @@ def source_model(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "method,activation_bits", [("awq", 16), ("autoround", 16), ("autoround", 8)]
+    "method,bits,activation_bits",
+    [
+        ("awq", 4, 16),
+        ("autoround", 4, 16),
+        ("autoround", 4, 8),
+        ("autoround", 8, 16),
+        ("autoround", 8, 8),
+    ],
 )
 @pytest.mark.parametrize("local_file", [False, True])
 def test_recipe_data_checkpoint_resume_preserves_export(
-    source_model, tmp_path, monkeypatch, method, activation_bits, local_file
+    source_model, tmp_path, monkeypatch, method, bits, activation_bits, local_file
 ):
     from flagos_compressor.calibration import runner
 
@@ -76,7 +83,7 @@ def test_recipe_data_checkpoint_resume_preserves_export(
                 "version": 2,
                 "method": method,
                 "format": "gptq",
-                "bits": 4,
+                "bits": bits,
                 "activation_bits": activation_bits,
                 "group_size": 8,
                 "calibration": {"data": data, "samples": 4, "sequence_length": 4},
@@ -131,16 +138,21 @@ def test_recipe_data_checkpoint_resume_preserves_export(
         torch.testing.assert_close(first[name], second[name], rtol=0, atol=0)
     validation = validate_artifact(output)
     assert validation["valid"], validation["errors"]
-    if activation_bits == 8:
-        config_path = output / "config.json"
-        config = json.loads(config_path.read_text())
-        quant = config["quantization_config"]
-        assert quant["act_bits"] == 8 and quant["act_dynamic"] is True
-        assert quant["act_sym"] is True and quant["act_group_size"] == -1
+    config_path = output / "config.json"
+    config = json.loads(config_path.read_text())
+    quant = config["quantization_config"]
+    assert quant["bits"] == bits and quant.get("act_bits", 16) == activation_bits
+    if method == "autoround":
         plan = json.loads((output / "calibration_plan.json").read_text())
-        assert {m["activation_bits"] for m in plan["selected_modules"].values()} == {8}
+        schemes = {
+            (m["bits"], m["activation_bits"]) for m in plan["selected_modules"].values()
+        }
+        assert schemes == {(bits, activation_bits)}
         report = json.loads((output / "calibration_report.json").read_text())
-        assert report["activation_bits"] == 8
+        assert report["activation_bits"] == activation_bits
+    if activation_bits == 8:
+        assert quant["act_dynamic"] is True
+        assert quant["act_sym"] is True and quant["act_group_size"] == -1
         quant["act_dynamic"] = False
         config_path.write_text(json.dumps(config))
         assert not validate_artifact(output)["valid"]

@@ -85,7 +85,7 @@ def _run_calibrated(args, policy) -> None:
             trust_remote_code=policy.calibration.trust_remote_code,
         )
         layers = decoder_layers(model)
-        if policy.target_scheme_rules or policy.is_w4a8:
+        if policy.target_scheme_rules or policy.method == "autoround":
             from flagos_compressor.calibration.plan import build_calibration_plan
 
             plan = build_calibration_plan(layers, policy)
@@ -218,7 +218,7 @@ def run(args) -> None:
             print(f"Calibration quantization: {policy.method} -> {policy.format}")
             print(f"  selected 2D weights: {len(selected)}")
             print(f"  selected fused expert banks: {len(fused)}")
-            if policy.target_scheme_rules or policy.is_w4a8:
+            if policy.target_scheme_rules or policy.method == "autoround":
                 from collections import Counter
 
                 counts = Counter()

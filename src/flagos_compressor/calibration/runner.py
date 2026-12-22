@@ -40,8 +40,11 @@ from flagos_compressor.quantizers.awq import (
     search_awq_scale,
     should_skip_awq_clip,
 )
-from flagos_compressor.quantizers.autoround import AutoRoundLinear, SignSGD
-from flagos_compressor.quantizers.autoround_w4a8 import DynamicInt8Input
+from flagos_compressor.quantizers.autoround import (
+    AutoRoundLinear,
+    DynamicInt8Input,
+    SignSGD,
+)
 from flagos_compressor.quantizers.gptq import GPTQQuantizer
 
 logger = logging.getLogger(__name__)
@@ -652,7 +655,7 @@ def quantize_layer_autoround(
     optimization_started = time.monotonic()
 
     try:
-        _set_autoround_modules(layer, wrappers, a8=policy.is_w4a8)
+        _set_autoround_modules(layer, wrappers, a8=policy.activation_num_bits == 8)
         with torch.enable_grad():
             for iteration in range(policy.autoround.iters):
                 optimizer.zero_grad(set_to_none=True)
@@ -785,33 +788,21 @@ def quantize_layer_autoround(
                 wrapper.value.copy_(best_value.to(device))
                 wrapper.min_scale.copy_(best_minimum.to(device))
                 wrapper.max_scale.copy_(best_maximum.to(device))
-                quantized = wrapper.quantized()
-                linear = linears[name]
-                linear.weight.copy_(quantized.weight)
-                g_idx = torch.arange(
-                    linear.in_features,
-                    device=device,
-                    dtype=torch.int32,
-                ) // int(settings[name].group_size or -1)
-                packed = pack_autogptq(
-                    quantized.weight.cpu(),
-                    quantized.scales.cpu(),
-                    quantized.zeros.cpu(),
-                    g_idx.cpu(),
-                    bits=settings[name].num_bits,
-                    scale_dtype=linear.weight.dtype,
+                result = wrapper.materialize(
+                    activation_bits=settings[name].activation_num_bits
                 )
+                linears[name].weight.copy_(result.weight)
                 results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
                     "autoround",
-                    packed,
+                    result.pack(),
                     packing="gptq",
-                    num_bits=settings[name].num_bits,
-                    group_size=settings[name].group_size,
+                    num_bits=result.bits,
+                    group_size=result.group_size,
                     symmetric=True,
-                    activation_bits=settings[name].activation_num_bits,
+                    activation_bits=result.activation_bits,
                 )
         # Weights are already materialized. Only the optional input QDQ remains.
-        _set_autoround_modules(layer, linears, a8=policy.is_w4a8)
+        _set_autoround_modules(layer, linears, a8=policy.activation_num_bits == 8)
         quantized_outputs = forward_layer_samples(layer, input_samples, device=device)
     finally:
         optimizer.close()

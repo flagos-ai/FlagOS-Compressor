@@ -83,6 +83,36 @@ class AWQPolicy:
             raise ValueError("awq.scale_mode must be continuous or power_of_two")
 
 
+def resolve_autoround_bits(
+    scheme: str | None = None,
+    *,
+    bits: int | None = None,
+    activation_bits: int | None = None,
+) -> tuple[int, int]:
+    """Resolve a W<n>A<m> shorthand or independent widths, defaulting to W4A16."""
+    if scheme is not None:
+        if not isinstance(scheme, str):
+            raise ValueError("AutoRound scheme must be a string")
+        match = re.fullmatch(r"W(\d+)-?A(\d+)", scheme, re.IGNORECASE)
+        if not match:
+            raise ValueError("Expected an AutoRound scheme such as W4A8")
+        weight, activation = map(int, match.groups())
+        if bits is not None and bits != weight:
+            raise ValueError("Conflicting AutoRound scheme and bits")
+        if activation_bits is not None and activation_bits != activation:
+            raise ValueError("Conflicting AutoRound scheme and activation_bits")
+        bits, activation_bits = weight, activation
+    if bits is None:
+        bits = 4
+    if activation_bits is None:
+        activation_bits = 16
+    if type(bits) is not int or bits not in (4, 8):
+        raise ValueError("AutoRound bits must be 4 or 8")
+    if type(activation_bits) is not int or activation_bits not in (8, 16):
+        raise ValueError("AutoRound activation_bits must be 8 or 16")
+    return bits, activation_bits
+
+
 @dataclass(frozen=True)
 class AutoRoundPolicy:
     """Native AutoRound controls following the reference implementation."""
@@ -328,12 +358,13 @@ class QuantizationPolicy:
         if self.activation_num_bits not in (8, 16):
             raise ValueError("activation_num_bits must be 8 or 16")
         if self.activation_num_bits == 8:
-            if self.method == "autoround":
-                if not self.is_w4a8 or self.target_scheme_rules:
-                    raise ValueError("AutoRound A8 requires a global W4A8 scheme")
-            elif self.method in {"gptq", "awq"}:
+            if self.method in {"gptq", "awq"}:
                 raise ValueError(f"{self.method.upper()} currently supports weight-only A16")
-            elif self.num_bits != 8 or self.strategy != "channel":
+            if self.method == "autoround" and self.target_scheme_rules:
+                raise ValueError("AutoRound A8 requires a global activation scheme")
+            if self.method == "mse" and (
+                self.num_bits != 8 or self.strategy != "channel"
+            ):
                 raise ValueError("W8A8 requires 8-bit weights with channel strategy")
         if self.method == "awq" and self.format == "awq" and self.num_bits != 4:
             raise ValueError("AutoAWQ GEMM currently supports only 4-bit weights")
@@ -382,10 +413,6 @@ class QuantizationPolicy:
     @property
     def is_w8a8(self) -> bool:
         return self.num_bits == 8 and self.activation_num_bits == 8
-
-    @property
-    def is_w4a8(self) -> bool:
-        return self.num_bits == 4 and self.activation_num_bits == 8
 
     def selects(self, tensor: TensorInfo) -> bool:
         if tensor.role != "weight":

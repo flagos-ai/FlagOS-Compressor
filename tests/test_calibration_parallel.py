@@ -14,8 +14,7 @@ from flagos_compressor.calibration.runner import (
 )
 from flagos_compressor.core.policy import QuantizationPolicy, AutoRoundPolicy, AWQPolicy
 from flagos_compressor.formats.native_quantized import _state_for_export
-from flagos_compressor.quantizers.autoround import AutoRoundLinear
-from flagos_compressor.quantizers.autoround_w4a8 import DynamicInt8Input
+from flagos_compressor.quantizers.autoround import AutoRoundLinear, DynamicInt8Input
 
 
 def experts():

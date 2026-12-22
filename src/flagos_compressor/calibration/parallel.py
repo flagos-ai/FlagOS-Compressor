@@ -11,8 +11,12 @@ import torch
 from torch import nn
 
 from .moe import LinearExperts2D
-from ..quantizers.autoround import AutoRoundLinear, fake_quantize_symmetric
-from ..quantizers.autoround_w4a8 import DynamicInt8Input, fake_quantize_int8
+from ..quantizers.autoround import (
+    AutoRoundLinear,
+    DynamicInt8Input,
+    fake_quantize_int8,
+    fake_quantize_symmetric,
+)
 
 logger = logging.getLogger(__name__)
 

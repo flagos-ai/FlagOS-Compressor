@@ -15,10 +15,10 @@ from flagos_compressor.integrations.autoround import (
     official_autoround_export_config,
     official_autoround_kwargs,
 )
-from flagos_compressor.quantizers.autoround import AutoRoundLinear
-from flagos_compressor.quantizers.autoround_w4a8 import (
-    autoround_w4a8,
+from flagos_compressor.quantizers.autoround import (
+    AutoRoundLinear,
     fake_quantize_int8,
+    quantize_autoround,
 )
 
 
@@ -36,19 +36,56 @@ def test_dynamic_int8_is_per_token_per_shard_with_straight_through_gradients():
     torch.testing.assert_close(x.grad, torch.ones_like(x))
 
 
-def test_projection_packs_reproducibly_without_mutating_source_or_rng():
+@pytest.mark.parametrize("bits", [4, 8])
+@pytest.mark.parametrize("activation_bits", [8, 16])
+def test_projection_scheme_matches_widths_and_preserves_source(
+    bits, activation_bits, monkeypatch
+):
+    calls = []
+
+    def capture(rows, partitions=1):
+        calls.append(partitions)
+        return fake_quantize_int8(rows, partitions)
+
+    monkeypatch.setattr(
+        "flagos_compressor.quantizers.autoround.fake_quantize_int8", capture
+    )
     rng = torch.Generator().manual_seed(37)
     w = torch.randn(16, 256, generator=rng).bfloat16()
     x = torch.randn(32, 256, generator=rng).bfloat16()
     w[0, :128] = 0
     original = w.clone(), x.clone(), torch.get_rng_state()
+    shards = (2, 1) if activation_bits == 8 else (1,)
     with torch.no_grad():
-        a = autoround_w4a8(w, x, iters=12, input_partitions=(2, 1))
-        b = autoround_w4a8(w, x, iters=12, input_partitions=(1, 2, 1))
+        result = quantize_autoround(
+            w,
+            x,
+            bits=bits,
+            activation_bits=activation_bits,
+            iters=12,
+            input_partitions=shards,
+        )
+        other = quantize_autoround(
+            w,
+            x,
+            scheme=f"W{bits}A{activation_bits}",
+            iters=12,
+            input_partitions=(1, *shards),
+        )
+    assert (result.bits, result.activation_bits, result.group_size) == (
+        bits,
+        activation_bits,
+        128,
+    )
+    assert set(calls) == ({1, 2} if activation_bits == 8 else set())
+    assert result.weight.shape == w.shape and not result.weight.requires_grad
+    a, b = result.pack(), other.pack()
     for tensor, expected in zip((w, x, torch.get_rng_state()), original):
         assert torch.equal(tensor, expected)
-    assert a.qweight.shape == (32, 16)
-    assert a.qzeros.shape == (2, 2) and torch.all(a.qzeros == 0x77777777)
+    factor = 32 // bits
+    assert a.qweight.shape == (256 // factor, 16)
+    assert a.qzeros.shape == (2, 16 // factor)
+    assert torch.all(a.qzeros == (0x77777777 if bits == 4 else 0x7F7F7F7F))
     assert a.scales.shape == (2, 16) and a.scales.dtype == torch.bfloat16
     assert torch.isfinite(a.scales).all() and torch.all(a.scales != 0)
     assert torch.equal(a.g_idx, torch.arange(256) // 128)
@@ -59,6 +96,12 @@ def test_projection_packs_reproducibly_without_mutating_source_or_rng():
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"bits": 3},
+        {"activation_bits": 4},
+        {"scheme": "W4A8", "bits": 8},
+        {"scheme": "W8A8", "activation_bits": 16},
+        {"scheme": "FP8"},
+        {"scheme": "W8A16", "input_partitions": (2,)},
         {"iters": 0},
         {"batch_rows": -1},
         {"group_size": 0},
@@ -70,13 +113,24 @@ def test_projection_packs_reproducibly_without_mutating_source_or_rng():
 def test_projection_rejects_invalid_calibration_settings(kwargs):
     x = torch.ones(16, 256, dtype=torch.bfloat16)
     with pytest.raises(ValueError):
-        autoround_w4a8(x, x, **kwargs)
+        quantize_autoround(x, x, **kwargs)
 
 
+def test_pack_alignment_is_independent_of_calibration():
+    x, w = torch.randn(16, 32), torch.randn(12, 32)
+    result = quantize_autoround(w, x, group_size=32, iters=2)
+    assert (result.bits, result.activation_bits) == (4, 16)
+    with pytest.raises(ValueError, match="divisible by 8"):
+        result.pack()
+    w8 = quantize_autoround(w, x, scheme="W8A8", group_size=32, iters=2)
+    assert w8.pack().qweight.shape == (8, 12)
+
+
+@pytest.mark.parametrize("bits", [4, 8])
 @pytest.mark.parametrize("propagate", [True, False])
 @pytest.mark.parametrize("low_memory", [True, False])
 def test_selected_inputs_use_a8_during_optimization_and_replay(
-    propagate, low_memory, monkeypatch
+    bits, propagate, low_memory, monkeypatch
 ):
     observed = []
     forward = AutoRoundLinear.forward
@@ -107,6 +161,7 @@ def test_selected_inputs_use_a8_during_optimization_and_replay(
     policy = QuantizationPolicy(
         method="autoround",
         include_names=(r"\.proj\.weight$",),
+        num_bits=bits,
         group_size=8,
         activation_num_bits=8,
         autoround=AutoRoundPolicy(
@@ -141,48 +196,78 @@ def test_selected_inputs_use_a8_during_optimization_and_replay(
             block,
             results,
             method="autoround",
-            bits=4,
+            bits=bits,
             group_size=8,
             autoround_config={"act_bits": 16},
         )
 
 
-def test_w4a8_recipe_cli_and_config_roundtrip(tmp_path):
+def _parse_policy(*opts):
+    args = build_parser().parse_args(
+        ["quantize", "--input", "in", "--output", "out", *opts]
+    )
+    return build_quantization_policy(args)
+
+
+@pytest.mark.parametrize("bits", [4, 8])
+@pytest.mark.parametrize("activation_bits", [8, 16])
+def test_recipe_cli_and_config_roundtrip(tmp_path, bits, activation_bits):
     recipe = (
         Path(__file__).resolve().parents[1] / "examples/recipes/autoround-w4a8.yaml"
     )
-
-    def parse(*opts):
-        args = build_parser().parse_args(
-            ["quantize", "--input", "in", "--output", "out", *opts]
-        )
-        return build_quantization_policy(args)
-
-    policy = parse("--recipe", str(recipe))
-    assert policy.is_w4a8 and policy.group_size == 128
+    scheme = f"W{bits}A{activation_bits}"
+    policy = _parse_policy(
+        "--recipe", str(recipe), "--scheme", scheme, "--group-size", "64"
+    )
+    assert (policy.num_bits, policy.activation_num_bits, policy.group_size) == (
+        bits,
+        activation_bits,
+        64,
+    )
     assert policy.method == "autoround" and policy.format == "gptq"
-    assert parse(
-        "--method",
-        "autoround",
-        "--select",
-        "linear",
+    explicit = _parse_policy(
+        "--recipe",
+        str(recipe),
         "--bits",
-        "4",
+        str(bits),
         "--activation-bits",
-        "8",
-    ).is_w4a8
-    assert not parse("--recipe", str(recipe), "--activation-bits", "16").is_w4a8
-    assert load_official_autoround_config({"scheme": "W4A8"})["act_bits"] == 8
-    assert (
-        load_official_autoround_config(official_autoround_kwargs(policy))["act_bits"]
-        == 8
+        str(activation_bits),
+        "--group-size",
+        "64",
+    )
+    assert explicit == policy
+    official = load_official_autoround_config(official_autoround_kwargs(policy))
+    assert (official["bits"], official["act_bits"], official["group_size"]) == (
+        bits,
+        activation_bits,
+        64,
     )
     config = tmp_path / "config.json"
     config.write_text(
         json.dumps({"quantization_config": official_autoround_export_config(policy)})
     )
-    restored = parse("--autoround-config", str(config), "--select", "linear")
-    assert restored.is_w4a8 and restored.group_size == 128
+    restored = _parse_policy("--autoround-config", str(config), "--select", "linear")
+    assert (restored.num_bits, restored.activation_num_bits, restored.group_size) == (
+        bits,
+        activation_bits,
+        64,
+    )
+
+
+def test_cli_validates_scheme_and_conflicts():
+    with pytest.raises(ValueError, match="Conflicting"):
+        _parse_policy(
+            "--method",
+            "autoround",
+            "--select",
+            "linear",
+            "--bits",
+            "8",
+            "--scheme",
+            "W4A8",
+        )
+    with pytest.raises(ValueError, match="method=autoround"):
+        _parse_policy("--method", "gptq", "--select", "linear", "--scheme", "W4A8")
 
 
 @pytest.mark.parametrize(
@@ -202,7 +287,7 @@ def test_w4a8_config_rejects_conflicting_schemes(invalid):
         load_official_autoround_config({"scheme": "W4A8", **invalid})
 
 
-@pytest.mark.parametrize("method,bits", [("gptq", 4), ("awq", 4), ("autoround", 8)])
+@pytest.mark.parametrize("method,bits", [("gptq", 4), ("awq", 4)])
 def test_a8_does_not_enable_unrelated_calibrated_methods(method, bits):
     with pytest.raises(ValueError):
         QuantizationPolicy(method=method, num_bits=bits, activation_num_bits=8)
