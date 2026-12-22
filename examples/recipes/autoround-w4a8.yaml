@@ -1,0 +1,22 @@
+# flagos-compressor quantize --input "$MODEL" --output "$OUTPUT" \
+#   --recipe examples/recipes/autoround-w4a8.yaml --calibration-data "$JSONL"
+# Use a backend with dynamic per-token INT8 enabled when serving this checkpoint.
+version: 2
+method: autoround
+format: gptq
+scheme: W4A8  # Equivalent to bits=4 and activation_bits=8
+strategy: group
+group_size: 128
+select:
+  - linear
+calibration:
+  data: calibration.jsonl
+  samples: 128
+  sequence_length: 512
+  text_column: text
+  seed: 42
+autoround:
+  iters: 200
+  batch_size: 8
+  enable_minmax_tuning: true
+  enable_quantized_input: true

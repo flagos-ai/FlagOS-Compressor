@@ -419,6 +419,18 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
                 errors.append(
                     f"Native {candidate_method.upper()} group_size must be positive"
                 )
+            autoround_a8 = (
+                native_algorithm == "autoround"
+                and quant_config.get("provider") == "flagos-compressor"
+                and quant_config.get("act_bits", 16) != 16
+            )
+            if autoround_a8:
+                from flagos_compressor.integrations.autoround import DYNAMIC_INT8_ACTIVATION
+
+                if candidate_method != "gptq" or any(
+                    quant_config.get(k) != v for k, v in DYNAMIC_INT8_ACTIVATION.items()
+                ):
+                    errors.append("Invalid AutoRound dynamic INT8 activation metadata")
             base_bits, base_group_size = bits, group_size
             qweights = sorted(name for name in tensor_meta if name.endswith(".qweight"))
             dynamic_rules = (
@@ -479,6 +491,8 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
                         f"group_size={group_size!r} (expected positive integer)"
                     )
                     continue
+                if autoround_a8 and not symmetric:
+                    errors.append(f"AutoRound A8 requires symmetric weights for {prefix}")
                 pack_factor = 32 // bits
                 int4_tensors += bits == 4
                 int8_tensors += bits == 8

@@ -12,6 +12,7 @@ from flagos_compressor.core.policy import (
     QuantizationPolicy,
     TargetSchemeRule,
     UnselectedWeightsPolicy,
+    resolve_autoround_bits,
 )
 
 
@@ -84,6 +85,7 @@ def load_quantize_recipe(path: str | Path) -> dict:
         raise ValueError("Quantize recipe must be a YAML mapping")
     allowed = {
         "version",
+        "scheme",
         "bits",
         "activation_bits",
         "scale_dtype",
@@ -107,7 +109,7 @@ def load_quantize_recipe(path: str | Path) -> dict:
     version = data.get("version", 1)
     if version not in {1, 2}:
         raise ValueError(f"Unsupported recipe version: {version}")
-    calibrated_keys = {"format", "calibration", "gptq", "awq", "autoround"}
+    calibrated_keys = {"format", "calibration", "gptq", "awq", "autoround", "scheme"}
     calibrated_methods = {"gptq", "awq", "autoround"}
     if version == 1 and (
         calibrated_keys & set(data)
@@ -624,6 +626,7 @@ def build_quantization_policy(args) -> QuantizationPolicy:
 
     if target_scheme_rules:
         incompatible = {
+            "scheme": getattr(args, "scheme", None) is not None or "scheme" in recipe,
             "bits": getattr(args, "bits", None) is not None or "bits" in recipe,
             "activation_bits": (
                 getattr(args, "activation_bits", None) is not None
@@ -675,6 +678,7 @@ def build_quantization_policy(args) -> QuantizationPolicy:
         if official_autoround is not None:
             official_name = {
                 "bits": "bits",
+                "activation_bits": "act_bits",
                 "group_size": "group_size",
             }.get(name)
             if official_name is not None:
@@ -685,8 +689,26 @@ def build_quantization_policy(args) -> QuantizationPolicy:
         "method",
         "autoround" if official_autoround is not None else "mse",
     )
-    num_bits = int(value("bits", 4))
-    activation_num_bits = int(value("activation_bits", 16))
+    # Resolve each source independently so CLI options override recipe defaults.
+    cli_scheme = getattr(args, "scheme", None)
+    if cli_scheme is not None or "scheme" in recipe:
+        if method != "autoround":
+            raise ValueError("The scheme shorthand requires method=autoround")
+        if "scheme" in recipe:
+            recipe["bits"], recipe["activation_bits"] = resolve_autoround_bits(
+                recipe["scheme"],
+                bits=recipe.get("bits"),
+                activation_bits=recipe.get("activation_bits"),
+            )
+    if cli_scheme is not None:
+        num_bits, activation_num_bits = resolve_autoround_bits(
+            cli_scheme,
+            bits=getattr(args, "bits", None),
+            activation_bits=getattr(args, "activation_bits", None),
+        )
+    else:
+        num_bits = int(value("bits", 4))
+        activation_num_bits = int(value("activation_bits", 16))
     strategy = value("strategy", "group")
     requested_group_size = value("group_size", None)
     if strategy == "group" and requested_group_size is None:

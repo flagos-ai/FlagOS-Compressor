@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from contextlib import nullcontext
 import json
@@ -39,7 +40,11 @@ from flagos_compressor.quantizers.awq import (
     search_awq_scale,
     should_skip_awq_clip,
 )
-from flagos_compressor.quantizers.autoround import AutoRoundLinear, SignSGD
+from flagos_compressor.quantizers.autoround import (
+    AutoRoundLinear,
+    DynamicInt8Input,
+    SignSGD,
+)
 from flagos_compressor.quantizers.gptq import GPTQQuantizer
 
 logger = logging.getLogger(__name__)
@@ -69,6 +74,7 @@ class NativeQuantizedLayer:
     num_bits: int | None = None
     group_size: int | None = None
     symmetric: bool | None = None
+    activation_bits: int = 16
 
     def __post_init__(self) -> None:
         if self.packing is None:
@@ -248,6 +254,7 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
         packing=packing,
         fallback_from=policy.method,
         fallback_reason=reason,
+        activation_bits=policy.activation_num_bits,
         num_bits=policy.num_bits,
         group_size=policy.group_size,
         symmetric=(
@@ -519,12 +526,11 @@ def _snapshot_autoround_parameters(
     }
 
 
-def _restore_submodules(
-    layer: nn.Module,
-    linears: dict[str, nn.Linear],
+def _set_autoround_modules(
+    layer: nn.Module, modules: Mapping[str, nn.Module], *, a8: bool = False
 ) -> None:
-    for name, linear in linears.items():
-        layer.set_submodule(name, linear)
+    for name, module in modules.items():
+        layer.set_submodule(name, DynamicInt8Input(module) if a8 else module)
 
 
 def _empty_device_cache(device: torch.device) -> None:
@@ -612,8 +618,6 @@ def quantize_layer_autoround(
         )
         for name, linear in linears.items()
     }
-    for name, wrapper in wrappers.items():
-        layer.set_submodule(name, wrapper)
 
     rounding_parameters = [wrapper.value for wrapper in wrappers.values()]
     range_parameters = [
@@ -651,6 +655,7 @@ def quantize_layer_autoround(
     optimization_started = time.monotonic()
 
     try:
+        _set_autoround_modules(layer, wrappers, a8=policy.activation_num_bits == 8)
         with torch.enable_grad():
             for iteration in range(policy.autoround.iters):
                 optimizer.zero_grad(set_to_none=True)
@@ -746,6 +751,9 @@ def quantize_layer_autoround(
                 wrappers, on_device=execution is not None
             )
 
+        if not best_parameters:
+            raise ValueError(f"{layer_name} has no finite AutoRound reconstruction loss")
+
         if hasattr(coverage, "optimization_input_rows"):
             coverage.optimization_input_rows = {
                 name: wrapper.num_optimization_rows
@@ -780,41 +788,28 @@ def quantize_layer_autoround(
                 wrapper.value.copy_(best_value.to(device))
                 wrapper.min_scale.copy_(best_minimum.to(device))
                 wrapper.max_scale.copy_(best_maximum.to(device))
-                quantized = wrapper.quantized()
-                linear = linears[name]
-                linear.weight.copy_(quantized.weight)
-                g_idx = torch.arange(
-                    linear.in_features,
-                    device=device,
-                    dtype=torch.int32,
-                ) // int(settings[name].group_size or -1)
-                packed = pack_autogptq(
-                    quantized.weight.cpu(),
-                    quantized.scales.cpu(),
-                    quantized.zeros.cpu(),
-                    g_idx.cpu(),
-                    bits=settings[name].num_bits,
-                    scale_dtype=linear.weight.dtype,
+                result = wrapper.materialize(
+                    activation_bits=settings[name].activation_num_bits
                 )
+                linears[name].weight.copy_(result.weight)
                 results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
                     "autoround",
-                    packed,
+                    result.pack(),
                     packing="gptq",
-                    num_bits=settings[name].num_bits,
-                    group_size=settings[name].group_size,
+                    num_bits=result.bits,
+                    group_size=result.group_size,
                     symmetric=True,
+                    activation_bits=result.activation_bits,
                 )
+        # Weights are already materialized. Only the optional input QDQ remains.
+        _set_autoround_modules(layer, linears, a8=policy.activation_num_bits == 8)
+        quantized_outputs = forward_layer_samples(layer, input_samples, device=device)
     finally:
         optimizer.close()
-        _restore_submodules(layer, linears)
+        _set_autoround_modules(layer, linears)
         for parameter, requires_grad in original_grad_state:
             parameter.requires_grad_(requires_grad)
 
-    quantized_outputs = forward_layer_samples(
-        layer,
-        input_samples,
-        device=device,
-    )
     logger.info("%s AutoRound best calibration loss: %.6g", layer_name, best_loss)
     return results, fp_outputs, quantized_outputs
 

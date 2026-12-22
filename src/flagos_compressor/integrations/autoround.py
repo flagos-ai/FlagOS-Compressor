@@ -11,16 +11,26 @@ import importlib
 import importlib.util
 import json
 from pathlib import Path
-import re
 from typing import TYPE_CHECKING, Any, Mapping
+
+from flagos_compressor.core.policy import resolve_autoround_bits
 
 if TYPE_CHECKING:
     from flagos_compressor.core.policy import QuantizationPolicy
 
 
+DYNAMIC_INT8_ACTIVATION = {
+    "act_bits": 8,
+    "act_data_type": "int",
+    "act_dynamic": True,
+    "act_sym": True,
+    "act_group_size": -1,
+}
+
+
 _AUTOROUND_FIELDS = {
     "algorithm",
-    "act_bits",
+    *DYNAMIC_INT8_ACTIVATION,
     "batch_size",
     "bits",
     "checkpoint_format",
@@ -100,28 +110,22 @@ def load_official_autoround_config(
     normalized = {key: raw[key] for key in _AUTOROUND_FIELDS if key in raw}
     scheme = normalized.get("scheme")
     if isinstance(scheme, Mapping):
-        for key in ("bits", "act_bits", "group_size", "sym", "data_type"):
-            if key in scheme:
-                normalized.setdefault(key, scheme[key])
-    elif isinstance(scheme, str):
-        compact = scheme.upper().replace("-", "")
-        match = re.fullmatch(r"W(\d+)A(\d+)", compact)
-        if match:
-            bits, activation_bits = (int(value) for value in match.groups())
-            if bits not in {4, 8} or activation_bits != 16:
-                raise ValueError(
-                    "Native AutoRound compatibility currently supports W4A16/W8A16"
-                )
-            normalized.setdefault("bits", bits)
-            normalized.setdefault("act_bits", activation_bits)
+        for key in ("bits", "group_size", "sym", "data_type", *DYNAMIC_INT8_ACTIVATION):
+            if key not in scheme:
+                continue
+            if key in normalized and normalized[key] != scheme[key]:
+                raise ValueError(f"Conflicting AutoRound scheme field: {key}")
+            normalized.setdefault(key, scheme[key])
+        scheme = None
+    normalized["bits"], normalized["act_bits"] = resolve_autoround_bits(
+        scheme, bits=normalized.get("bits"), activation_bits=normalized.get("act_bits")
+    )
     if "enable_quantized_input" in normalized:
         normalized.setdefault(
             "enable_quanted_input",
             normalized.pop("enable_quantized_input"),
         )
     defaults = {
-        "bits": 4,
-        "act_bits": 16,
         "group_size": 128,
         "data_type": "int",
         "iters": 200,
@@ -137,10 +141,12 @@ def load_official_autoround_config(
     }
     for key, value in defaults.items():
         normalized.setdefault(key, value)
-    if normalized["act_bits"] != 16 or normalized["bits"] not in {4, 8}:
-        raise ValueError(
-            "Native AutoRound compatibility currently supports W4A16/W8A16"
-        )
+    if normalized["act_bits"] == 8:
+        if normalized["sym"] is not True:
+            raise ValueError("AutoRound requires symmetric integer weights")
+        for key, expected in DYNAMIC_INT8_ACTIVATION.items():
+            if normalized.setdefault(key, expected) != expected:
+                raise ValueError(f"AutoRound A8 requires {key}={expected}")
     if normalized["data_type"] is not int and str(
         normalized["data_type"]
     ).lower() != "int":
@@ -151,8 +157,20 @@ def load_official_autoround_config(
 def official_autoround_kwargs(policy: QuantizationPolicy) -> dict[str, Any]:
     """Translate a native policy to the official ``AutoRound(...)`` API."""
     learning_rate = policy.autoround.lr or (1.0 / policy.autoround.iters)
+    scheme: str | dict[str, Any] = f"W{policy.num_bits}A{policy.activation_num_bits}"
+    if policy.activation_num_bits == 8 or policy.group_size != 128:
+        # A named weight-only preset would lose custom group sizes and A8 settings.
+        scheme = {
+            "bits": policy.num_bits,
+            "group_size": policy.group_size,
+            "sym": True,
+            "data_type": "int",
+            "act_bits": policy.activation_num_bits,
+        }
+        if policy.activation_num_bits == 8:
+            scheme.update(DYNAMIC_INT8_ACTIVATION)
     kwargs: dict[str, Any] = {
-        "scheme": f"W{policy.num_bits}A16",
+        "scheme": scheme,
         "dataset": policy.calibration.data,
         "iters": policy.autoround.iters,
         "seqlen": policy.calibration.sequence_length,
@@ -201,6 +219,7 @@ def official_autoround_export_config(
         "algorithm": "autoround",
         "quant_method": "gptq",
         "checkpoint_format": "gptq",
+        **(DYNAMIC_INT8_ACTIVATION if policy.activation_num_bits == 8 else {}),
         **kwargs,
     }
 

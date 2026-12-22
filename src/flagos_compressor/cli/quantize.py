@@ -85,7 +85,7 @@ def _run_calibrated(args, policy) -> None:
             trust_remote_code=policy.calibration.trust_remote_code,
         )
         layers = decoder_layers(model)
-        if policy.target_scheme_rules:
+        if policy.target_scheme_rules or policy.method == "autoround":
             from flagos_compressor.calibration.plan import build_calibration_plan
 
             plan = build_calibration_plan(layers, policy)
@@ -218,7 +218,7 @@ def run(args) -> None:
             print(f"Calibration quantization: {policy.method} -> {policy.format}")
             print(f"  selected 2D weights: {len(selected)}")
             print(f"  selected fused expert banks: {len(fused)}")
-            if policy.target_scheme_rules:
+            if policy.target_scheme_rules or policy.method == "autoround":
                 from collections import Counter
 
                 counts = Counter()
@@ -226,10 +226,16 @@ def run(args) -> None:
                     settings = policy.settings_for_name(
                         tensor.effective_name, tensor.tags
                     )
-                    counts[(settings.num_bits, settings.group_size)] += 1
-                for (bits, group), count in sorted(counts.items()):
+                    key = (
+                        settings.num_bits,
+                        settings.activation_num_bits,
+                        settings.group_size,
+                    )
+                    counts[key] += 1
+                for (bits, act_bits, group), count in sorted(counts.items()):
                     print(
-                        f"  W{bits}A16 group_size={group}: {count} checkpoint tensors/banks"
+                        f"  W{bits}A{act_bits} group_size={group}: "
+                        f"{count} checkpoint tensors/banks"
                     )
                 print(
                     "  Actual Linear-module plan and fusion checks run after Transformers conversion, before calibration."
