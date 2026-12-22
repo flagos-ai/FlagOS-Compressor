@@ -1,4 +1,4 @@
-# Documentation release notes
+# Release notes
 
 ## 0.2.0
 
