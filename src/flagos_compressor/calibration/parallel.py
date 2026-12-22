@@ -12,6 +12,7 @@ from torch import nn
 
 from .moe import LinearExperts2D
 from ..quantizers.autoround import AutoRoundLinear, fake_quantize_symmetric
+from ..quantizers.autoround_w4a8 import DynamicInt8Input, fake_quantize_int8
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,18 @@ def _group_weight(modules):
 
 
 def _group_linear(modules, padded, counts):
+    # The batched matmul bypasses each expert's forward, including its A8 wrapper.
+    if any(isinstance(m, DynamicInt8Input) for m in modules):
+        if not all(isinstance(m, DynamicInt8Input) for m in modules):
+            raise ValueError("A grouped expert chunk must use one activation scheme")
+        for i, (module, count) in enumerate(zip(modules, counts)):
+            _pre_hooks(module, padded[i, :count])
+        output = _group_linear(
+            [m.inner for m in modules], fake_quantize_int8(padded), counts
+        )
+        for i, (module, count) in enumerate(zip(modules, counts)):
+            _post_hooks(module, padded[i, :count], output[i, :count])
+        return output
     for i, (module, count) in enumerate(zip(modules, counts)):
         _pre_hooks(module, padded[i, :count])
         if isinstance(module, AutoRoundLinear):

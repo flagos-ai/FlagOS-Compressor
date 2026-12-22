@@ -675,6 +675,7 @@ def build_quantization_policy(args) -> QuantizationPolicy:
         if official_autoround is not None:
             official_name = {
                 "bits": "bits",
+                "activation_bits": "act_bits",
                 "group_size": "group_size",
             }.get(name)
             if official_name is not None:

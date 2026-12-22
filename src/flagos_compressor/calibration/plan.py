@@ -42,7 +42,7 @@ def build_calibration_plan(layers, policy):
             settings[name] = resolved
             selected[f"{layer_name}.{name}"] = {
                 "bits": resolved.num_bits,
-                "activation_bits": 16,
+                "activation_bits": resolved.activation_num_bits,
                 "group_size": resolved.group_size,
                 "shape": list(linear.weight.shape),
                 "dtype_before_quantization": str(linear.weight.dtype),

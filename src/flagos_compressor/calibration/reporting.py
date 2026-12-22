@@ -23,6 +23,7 @@ class CalibrationReport:
             "schema": "flagos-compressor.calibration.v1",
             "method": policy.method,
             "weight_bits": policy.num_bits,
+            "activation_bits": policy.activation_num_bits,
             "group_size": policy.group_size,
             "seed": policy.calibration.seed,
             "sample_blocks": sample_blocks,

@@ -54,10 +54,12 @@ def source_model(tmp_path):
     return source
 
 
-@pytest.mark.parametrize("method", ["awq", "autoround"])
+@pytest.mark.parametrize(
+    "method,activation_bits", [("awq", 16), ("autoround", 16), ("autoround", 8)]
+)
 @pytest.mark.parametrize("local_file", [False, True])
 def test_recipe_data_checkpoint_resume_preserves_export(
-    source_model, tmp_path, monkeypatch, method, local_file
+    source_model, tmp_path, monkeypatch, method, activation_bits, local_file
 ):
     from flagos_compressor.calibration import runner
 
@@ -75,6 +77,7 @@ def test_recipe_data_checkpoint_resume_preserves_export(
                 "method": method,
                 "format": "gptq",
                 "bits": 4,
+                "activation_bits": activation_bits,
                 "group_size": 8,
                 "calibration": {"data": data, "samples": 4, "sequence_length": 4},
                 "autoround": {"iters": 2, "batch_size": 2},
@@ -128,6 +131,19 @@ def test_recipe_data_checkpoint_resume_preserves_export(
         torch.testing.assert_close(first[name], second[name], rtol=0, atol=0)
     validation = validate_artifact(output)
     assert validation["valid"], validation["errors"]
+    if activation_bits == 8:
+        config_path = output / "config.json"
+        config = json.loads(config_path.read_text())
+        quant = config["quantization_config"]
+        assert quant["act_bits"] == 8 and quant["act_dynamic"] is True
+        assert quant["act_sym"] is True and quant["act_group_size"] == -1
+        plan = json.loads((output / "calibration_plan.json").read_text())
+        assert {m["activation_bits"] for m in plan["selected_modules"].values()} == {8}
+        report = json.loads((output / "calibration_report.json").read_text())
+        assert report["activation_bits"] == 8
+        quant["act_dynamic"] = False
+        config_path.write_text(json.dumps(config))
+        assert not validate_artifact(output)["valid"]
 
 
 def test_identity_uses_content_and_actual_batches_not_file_timestamps(tmp_path):

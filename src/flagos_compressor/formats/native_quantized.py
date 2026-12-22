@@ -261,6 +261,27 @@ def save_native_quantized_model(
         }
         for name, result in quantized.items()
     }
+    if method == "autoround":
+        from flagos_compressor.integrations.autoround import (
+            W4A8_ACTIVATION,
+            load_official_autoround_config,
+        )
+
+        # The packed tensors alone cannot distinguish W4A8 from W4A16.
+        activation_bits = {result.activation_bits for result in quantized.values()}
+        config = dict(autoround_config or {})
+        if activation_bits == {8}:
+            if (
+                bits != 4
+                or any(s["bits"] != 4 for s in schemes.values())
+                or any(r.symmetric is False for r in quantized.values())
+            ):
+                raise ValueError("AutoRound A8 requires symmetric 4-bit weights throughout")
+            for key, value in W4A8_ACTIVATION.items():
+                config.setdefault(key, value)
+            autoround_config = config
+        if activation_bits != {load_official_autoround_config(config)["act_bits"]}:
+            raise ValueError("AutoRound activation bits disagree with calibrated layers")
     if method == "awq" and expected_packing == "gptq":
         for name, settings in schemes.items():
             if quantized[name].symmetric is None:

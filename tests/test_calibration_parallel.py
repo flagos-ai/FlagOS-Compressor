@@ -15,6 +15,7 @@ from flagos_compressor.calibration.runner import (
 from flagos_compressor.core.policy import QuantizationPolicy, AutoRoundPolicy, AWQPolicy
 from flagos_compressor.formats.native_quantized import _state_for_export
 from flagos_compressor.quantizers.autoround import AutoRoundLinear
+from flagos_compressor.quantizers.autoround_w4a8 import DynamicInt8Input
 
 
 def experts():
@@ -51,10 +52,11 @@ def test_merge_preserves_independent_sequences_and_sequence_only_positions():
         merge_samples(samples)
 
 
+@pytest.mark.parametrize("a8", [False, True])
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize("devices", [("cpu",), ("cpu:0", "cpu:1")])
 def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
-    wrapped, devices
+    wrapped, devices, a8
 ):
     torch.manual_seed(9)
     original = experts()
@@ -71,6 +73,10 @@ def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
                         enable_minmax_tuning=True,
                     ),
                 )
+    if a8:
+        for expert in original:
+            for name in ["gate_proj", "up_proj", "down_proj"]:
+                setattr(expert, name, DynamicInt8Input(getattr(expert, name)))
     grouped = copy.deepcopy(original)
     execution = CalibrationExecution(devices, expert_chunk_size=2)
     execution.place(grouped, torch.device("cpu"))
@@ -101,11 +107,12 @@ def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
                 if a.grad is not None:
                     torch.testing.assert_close(b.grad, a.grad, atol=1e-7, rtol=1e-4)
         if wrapped:
-            assert grouped[3].gate_proj.num_optimization_rows == 0
-            assert (
-                grouped[0].gate_proj.num_optimization_rows
-                == original[0].gate_proj.num_optimization_rows
-            )
+            def rows(expert):
+                gate = expert.gate_proj
+                return (gate.inner if a8 else gate).num_optimization_rows
+
+            assert rows(grouped[3]) == 0
+            assert rows(grouped[0]) == rows(original[0])
     finally:
         execution.close()
 

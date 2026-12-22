@@ -70,8 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[8, 16],
         default=None,
         help=(
-            "Activation bit width. Use 8 with --bits 8 --strategy channel "
-            "for dynamic per-token W8A8; defaults to 16."
+            "Activation bit width (default 16). Use 8 for dynamic per-token "
+            "INT8 with groupwise AutoRound W4 or channelwise MSE W8."
         ),
     )
     quantize.add_argument(

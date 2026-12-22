@@ -18,9 +18,18 @@ if TYPE_CHECKING:
     from flagos_compressor.core.policy import QuantizationPolicy
 
 
+W4A8_ACTIVATION = {
+    "act_bits": 8,
+    "act_data_type": "int",
+    "act_dynamic": True,
+    "act_sym": True,
+    "act_group_size": -1,
+}
+
+
 _AUTOROUND_FIELDS = {
     "algorithm",
-    "act_bits",
+    *W4A8_ACTIVATION,
     "batch_size",
     "bits",
     "checkpoint_format",
@@ -99,21 +108,19 @@ def load_official_autoround_config(
         )
     normalized = {key: raw[key] for key in _AUTOROUND_FIELDS if key in raw}
     scheme = normalized.get("scheme")
-    if isinstance(scheme, Mapping):
-        for key in ("bits", "act_bits", "group_size", "sym", "data_type"):
-            if key in scheme:
-                normalized.setdefault(key, scheme[key])
-    elif isinstance(scheme, str):
+    if isinstance(scheme, str):
         compact = scheme.upper().replace("-", "")
         match = re.fullmatch(r"W(\d+)A(\d+)", compact)
         if match:
-            bits, activation_bits = (int(value) for value in match.groups())
-            if bits not in {4, 8} or activation_bits != 16:
-                raise ValueError(
-                    "Native AutoRound compatibility currently supports W4A16/W8A16"
-                )
-            normalized.setdefault("bits", bits)
-            normalized.setdefault("act_bits", activation_bits)
+            scheme = {"bits": int(match[1]), "act_bits": int(match[2])}
+    if isinstance(scheme, Mapping):
+        a8 = scheme.get("act_bits") == 8 or normalized.get("act_bits") == 8
+        for key in ("bits", "group_size", "sym", "data_type", *W4A8_ACTIVATION):
+            if key not in scheme:
+                continue
+            if a8 and key in normalized and normalized[key] != scheme[key]:
+                raise ValueError(f"Conflicting AutoRound scheme field: {key}")
+            normalized.setdefault(key, scheme[key])
     if "enable_quantized_input" in normalized:
         normalized.setdefault(
             "enable_quanted_input",
@@ -137,10 +144,14 @@ def load_official_autoround_config(
     }
     for key, value in defaults.items():
         normalized.setdefault(key, value)
-    if normalized["act_bits"] != 16 or normalized["bits"] not in {4, 8}:
-        raise ValueError(
-            "Native AutoRound compatibility currently supports W4A16/W8A16"
-        )
+    if (normalized["bits"], normalized["act_bits"]) not in {(4, 16), (8, 16), (4, 8)}:
+        raise ValueError("Native AutoRound supports W4A16, W8A16 and W4A8")
+    if normalized["act_bits"] == 8:
+        if normalized["sym"] is not True:
+            raise ValueError("AutoRound W4A8 requires symmetric INT4 weights")
+        for key, expected in W4A8_ACTIVATION.items():
+            if normalized.setdefault(key, expected) != expected:
+                raise ValueError(f"AutoRound W4A8 requires {key}={expected}")
     if normalized["data_type"] is not int and str(
         normalized["data_type"]
     ).lower() != "int":
@@ -152,7 +163,17 @@ def official_autoround_kwargs(policy: QuantizationPolicy) -> dict[str, Any]:
     """Translate a native policy to the official ``AutoRound(...)`` API."""
     learning_rate = policy.autoround.lr or (1.0 / policy.autoround.iters)
     kwargs: dict[str, Any] = {
-        "scheme": f"W{policy.num_bits}A16",
+        "scheme": (
+            {
+                "bits": 4,
+                "group_size": policy.group_size,
+                "sym": True,
+                "data_type": "int",
+                **W4A8_ACTIVATION,
+            }
+            if policy.is_w4a8
+            else f"W{policy.num_bits}A16"
+        ),
         "dataset": policy.calibration.data,
         "iters": policy.autoround.iters,
         "seqlen": policy.calibration.sequence_length,
@@ -201,6 +222,7 @@ def official_autoround_export_config(
         "algorithm": "autoround",
         "quant_method": "gptq",
         "checkpoint_format": "gptq",
+        **(W4A8_ACTIVATION if policy.is_w4a8 else {}),
         **kwargs,
     }
 
