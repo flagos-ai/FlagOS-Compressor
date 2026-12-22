@@ -17,4 +17,17 @@ document.addEventListener("DOMContentLoaded", () => {
       true,
     );
   });
+
+  // llms.txt banner copy buttons
+  document.querySelectorAll(".flagos-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.previousElementSibling;
+      if (!code) return;
+      navigator.clipboard.writeText(code.textContent.trim()).then(() => {
+        const original = btn.textContent;
+        btn.textContent = btn.closest(".flagos-banner-zh") ? "已复制" : "Copied";
+        setTimeout(() => { btn.textContent = original; }, 1500);
+      });
+    });
+  });
 });

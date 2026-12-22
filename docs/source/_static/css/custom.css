@@ -494,3 +494,47 @@ div[class*="highlight-"] pre {
     border-radius: var(--flagos-radius);
   }
 }
+
+/* ── Announcement banner: bilingual llms.txt notice ── */
+
+/* Hide both spans by default; show the one matching the page language */
+.flagos-banner-en,
+.flagos-banner-zh {
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+:lang(en) .flagos-banner-en { display: inline-flex; }
+:lang(zh) .flagos-banner-zh { display: inline-flex; }
+
+.flagos-llms-url {
+  font-size: 0.8rem;
+  padding: 0.1em 0.4em;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+  user-select: all;
+  word-break: break-all;
+}
+
+html[data-theme="dark"] .flagos-llms-url {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.flagos-copy-btn {
+  font-size: 0.75rem;
+  padding: 0.15em 0.6em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.flagos-copy-btn:hover { opacity: 1; }
+.flagos-copy-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
