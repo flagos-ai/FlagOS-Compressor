@@ -8,7 +8,7 @@ Before conversion, prepare:
 
 - a local HuggingFace `safetensors` checkpoint directory
 - `config.json` and `model.safetensors.index.json` in the input directory
-- source weights in recognized MXFP4 or strict 128×128 block FP8 layout
+- source weights in a recognized low-precision layout: MXFP4, strict 128×128 block FP8, MXFP8 E4M3, or NVFP4
 - a new empty output directory
 
 ```{warning}
@@ -23,7 +23,7 @@ Run inspection first:
 flagos-compressor inspect --input "$INPUT_MODEL"
 ```
 
-Confirm that the source contains recognized MXFP4 or block FP8 tensors. If the input is already BF16, FP16, or FP32, conversion may have nothing to do.
+Confirm that the source contains recognized low-precision tensors. `inspect` reports detected formats including MXFP4, block FP8, MXFP8, and NVFP4. If the input is already BF16, FP16, or FP32, conversion may have nothing to do.
 
 ## Run a dry-run
 
@@ -81,6 +81,6 @@ The output directory contains BF16-compatible checkpoint shards, the shard index
 If conversion reports that no supported FP4 or FP8 tensors were found:
 
 - verify that the input is the intended low-precision source checkpoint
-- use `inspect` output to confirm detected formats
+- use `inspect` output to confirm detected formats; recognized formats are MXFP4, block FP8, MXFP8, and NVFP4
 - treat already-float inputs as a float baseline instead of forcing conversion
 - do not guess unknown low-precision layouts.

@@ -9,7 +9,7 @@ from __future__ import annotations
 project = "FlagOS-Compressor Documentation"
 copyright = "2026, FlagOS Community"
 author = "FlagOS Community"
-release = "0.1.0"
+release = "0.2.0"
 
 # -- General configuration ---------------------------------------------------
 
