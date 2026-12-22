@@ -91,8 +91,8 @@ group-size=128` to make shared experts W8A16 while routed experts remain W4A16.
 Later rules override earlier ones.
 
 The same configurations are available as
-[`calibrated-mixed-attention8-moe4.yaml`](../../../examples/recipes/calibrated-mixed-attention8-moe4.yaml)
-and [`calibrated-mixed-attention8-routed4-shared8.yaml`](../../../examples/recipes/calibrated-mixed-attention8-routed4-shared8.yaml).
+`calibrated-mixed-attention8-moe4.yaml`
+and `calibrated-mixed-attention8-routed4-shared8.yaml` under `examples/recipes/`.
 Set `--method gptq`, `--method awq`, or `--method autoround` when using either
 recipe, and replace its calibration-data path with your prepared corpus.
 
