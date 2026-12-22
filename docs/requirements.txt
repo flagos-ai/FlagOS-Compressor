@@ -4,3 +4,5 @@ sphinx-book-theme~=1.1
 sphinx-design>=0.7.0
 sphinx-copybutton
 sphinxext.opengraph~=0.13.0
+sphinx-llm>=0.2.1
+sphinx-intl
