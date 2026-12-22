@@ -129,3 +129,11 @@ reference/recipes
 reference/output-files
 reference/compatibility
 ```
+
+```{toctree}
+:caption: Release notes
+:maxdepth: 1
+:hidden:
+
+release-notes
+```

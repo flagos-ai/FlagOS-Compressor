@@ -189,6 +189,52 @@ unselected:
 
 The policy parser accepts `preserve` as a policy shape, but the planner rejects it because preserving a source low-precision format requires a compatible runtime configuration and inference kernel. `preserve` is therefore not an executable output policy in the current implementation. `convert` requires `format: bf16`.
 
+## Calibrated mixed quantization recipe
+
+This version 2 recipe assigns attention W8A16 and MoE W4A16 using AWQ. Replace `method: awq` with `gptq` or `autoround` to use a different calibration method.
+
+```yaml
+version: 2
+method: awq
+format: gptq
+calibration:
+  data: /data/calibration/prompts.jsonl
+  samples: 256
+  sequence_length: 2048
+  seed: 42
+  unobserved_policy: error
+awq:
+  zero_point: false
+  duo_scaling: true
+  apply_clip: true
+select:
+  - target: attention
+    weight_format: int8
+    activation_bits: 16
+    strategy: group
+    group_size: 128
+  - target: moe
+    weight_format: int4
+    activation_bits: 16
+    strategy: group
+    group_size: 128
+unselected:
+  strategy: convert
+  format: bf16
+```
+
+To make shared experts W8A16 while keeping routed experts W4A16, append a later rule (last matching rule wins):
+
+```yaml
+  - target: moe.shared
+    weight_format: int8
+    activation_bits: 16
+    strategy: group
+    group_size: 128
+```
+
+Ready-made calibrated mixed recipes are available under `examples/recipes/` as `calibrated-mixed-attention8-moe4.yaml` and `calibrated-mixed-attention8-routed4-shared8.yaml`. See [per-selector quantization](../how-to/per-selector-quantization.md#calibrate-mixed-int4-and-int8-weights) for the corresponding CLI commands and fusion constraints.
+
 ## MSE recipes
 
 ### W4A16 linear recipe

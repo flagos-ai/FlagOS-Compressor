@@ -153,6 +153,62 @@ flagos-compressor quantize \
 
 Some DeepSeek-V4 compressor or indexer modules are classified specially and do not become ordinary linear selections. Always use dry-run output to verify the actual set.
 
+## Handle DeepSeek V4.1
+
+DeepSeek V4.1 (`model_type: deepseek_v41`) source checkpoints use MXFP8 E4M3 weights. The engram embedding layer uses a non-standard block size of `[1, 32]` and is handled automatically. An opt-in vLLM source-format plugin is included under `flagos_compressor.integrations.vllm`.
+
+Inspect the checkpoint first to confirm the detected source format:
+
+```bash
+flagos-compressor inspect --input "$MODEL_DSV41"
+```
+
+Then run a dry-run with built-in selectors:
+
+```bash
+flagos-compressor quantize \
+  --input "$MODEL_DSV41" \
+  --output "$MODEL_OUTPUT_ROOT/dsv41-linear-int8" \
+  --select linear \
+  --bits 8 \
+  --activation-bits 8 \
+  --strategy channel \
+  --backend cuda \
+  --dry-run
+```
+
+Indexer and compressor modules in V4.1 are classified specially. Verify the resolved selection set in dry-run output before writing weights.
+
+## Handle MiMo V2.5
+
+MiMo V2.5 (`model_type: mimo_v2`) source checkpoints store fused QKV weights as independently padded checkpoint TP chunks with grouped QKV scale layouts. The decoder layer structure differs from standard Transformers models; the CLI locates the first decoder layer from metadata or by scanning the module tree.
+
+MiMo requires explicit calibration input capture. The calibration path captures real activations from MiMo's forward pass and preserves native FP32 tensors. Sliding-window attention layers use a separate `config.sliding_window` parameter.
+
+Inspect first:
+
+```bash
+flagos-compressor inspect --input "$MODEL_MIMO"
+```
+
+For calibrated INT8 export:
+
+```bash
+flagos-compressor quantize \
+  --input "$MODEL_MIMO" \
+  --output "$MODEL_OUTPUT_ROOT/mimo-linear-int8" \
+  --select linear \
+  --bits 8 \
+  --activation-bits 8 \
+  --strategy channel \
+  --method gptq \
+  --calibration-data /data/calibration/prompts.jsonl \
+  --calibration-samples 128 \
+  --calibration-seq-length 512 \
+  --backend cuda \
+  --dry-run
+```
+
 ## Validate each family case
 
 After generation, validate each output:

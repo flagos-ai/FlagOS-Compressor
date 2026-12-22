@@ -120,6 +120,17 @@ The `linear` selector does not include embeddings or `lm_head`.
 - Do not select partial expert banks.
 - Use built-in selectors for fused structures.
 
+### Selector-local mixed quantization
+
+Built-in selectors can carry a local weight format and activation policy in one `--select` clause using the `SELECTOR=WEIGHT_FORMAT` syntax:
+
+```bash
+--select moe=int4 activation-bits=16 strategy=group group-size=32
+--select attention=int8 activation-bits=8 strategy=channel scale-dtype=fp32
+```
+
+Each clause is self-contained. Do not mix selector-local clauses with the legacy homogeneous `--bits` / `--activation-bits` / `--strategy` form in the same command. See [per-selector quantization](../how-to/per-selector-quantization.md) for the full syntax and fusion constraints.
+
 ### Dry-run verification
 
 Always verify with dry-run:
