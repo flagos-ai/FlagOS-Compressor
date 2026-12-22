@@ -4,7 +4,7 @@ Compatibility depends on source checkpoint format, recognized model structure, q
 
 ## Source checkpoint compatibility
 
-The loader supports safetensors checkpoints in either single-file or indexed-sharded form. It does not accept arbitrary low-precision layouts or PyTorch `.bin` files. BF16, FP16, and FP32 weights can be selected directly. Recognized MXFP4 E2M1 with E8M0 scales and strict 128 × 128 block FP8 with E8M0 scales can be converted to BF16 or processed through the recognized path. Unknown low-precision layouts are refused. The documented validation workflow emphasizes indexed sharded checkpoints; verify single-file behavior in the target code and runtime environment before relying on it for a release workflow.
+The loader supports safetensors checkpoints in either single-file or indexed-sharded form. It does not accept arbitrary low-precision layouts or PyTorch `.bin` files. BF16, FP16, and FP32 weights can be selected directly. Recognized MXFP4 E2M1 with E8M0 scales, strict 128 × 128 block FP8 with E8M0 scales, MXFP8 E4M3 with E8M0 scales, and NVFP4 with E4M3 block scales can be converted to BF16 or processed through the recognized path. Unknown low-precision layouts are refused. The documented validation workflow emphasizes indexed sharded checkpoints; verify single-file behavior in the target code and runtime environment before relying on it for a release workflow.
 
 Do not use a generated compressed-tensors artifact as the recommended source for another quantization run. Start from the original checkpoint and apply one quantization policy. Keep input and output directories separate.
 
@@ -17,6 +17,8 @@ Do not use a generated compressed-tensors artifact as the recommended source for
 | Fused MoE | Recognized three-dimensional expert layouts with complete, consistent shape pairs | Use built-in MoE selectors and keep each bank complete |
 | Qwen3.5 MoE | `qwen3_5_moe` and `qwen3_5_moe_text` definitions, including the supported fused expert layout | Confirm layout and counts with inspect and dry-run |
 | DeepSeek-class | MLA-style attention plus MLP or MoE variants, including DeepSeek-V2/V3/V4 calibration structures | Use attention and MoE selectors and verify projection closure |
+| DeepSeek V4.1 | `deepseek_v41` model type; MXFP8 source weights with engram embedding block size `[1, 32]`; opt-in vLLM source-format integration | Use `--select linear` or `--select attention --select moe`; verify with inspect and dry-run |
+| MiMo V2.5 | `mimo_v2` model type; fused QKV checkpoint TP chunks with per-chunk grouped QKV scale layout | Use built-in attention and MoE selectors; MiMo requires explicit calibration input capture |
 | DSV4 fused attention | Fused attention and shared-expert runtime aliases, including `attn.wo_a` handling in per-selector mode | Verify the resolved mixed-precision plan and runtime loader mapping |
 | GLM-4 MoE | Architecture-aware calibrated attention and MoE execution | Verify Transformers model loading and calibration coverage |
 | Indexer variants | Auxiliary `self_attn.indexer` weights and, for some variants, compressor modules | Exclude unintended indexer weights and inspect special modules |

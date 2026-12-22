@@ -9,7 +9,7 @@ from __future__ import annotations
 project = "FlagOS-Compressor Documentation"
 copyright = "2026, FlagOS Community"
 author = "FlagOS Community"
-release = "0.1.0"
+release = "0.2.0"
 
 # -- General configuration ---------------------------------------------------
 
@@ -21,6 +21,7 @@ extensions = [
     "sphinx.ext.extlinks",
     "sphinx.ext.intersphinx",
     "sphinxext.opengraph",
+    "sphinx_llm.txt",
 ]
 
 templates_path = ["_templates"]
@@ -56,6 +57,16 @@ language = "en"
 locale_dirs = ["locale/"]
 gettext_compact = False
 
+# -- LLMs.txt ----------------------------------------------------------------
+
+llms_txt_description = (
+    "FlagOS-Compressor is a checkpoint conversion and quantization tool "
+    "for local Hugging Face safetensors model directories. "
+    "It supports BF16 conversion, INT4/INT8 weight quantization, "
+    "calibrated quantization (GPTQ, AWQ, AutoRound), and output validation."
+)
+llms_txt_build_parallel = True
+
 # -- HTML output -------------------------------------------------------------
 
 html_theme = "sphinx_book_theme"
@@ -71,6 +82,20 @@ html_theme_options = {
     "use_download_button": False,
     "use_edit_page_button": True,
     "use_repository_button": True,
+    "announcement": (
+        '<span class="flagos-banner-en">'
+        "This documentation is available for AI agents via llms.txt. "
+        "Give your agent: "
+        '<code class="flagos-llms-url" id="flagos-llms-en">https://docs.flagos.io/projects/FlagOS-Compressor/en/latest/llms.txt</code>'
+        '<button class="flagos-copy-btn" aria-label="Copy URL">Copy</button>'
+        "</span>"
+        '<span class="flagos-banner-zh">'
+        "本文档已支持 AI 智能体读取（llms.txt）。"
+        "将以下地址告知你的智能体："
+        '<code class="flagos-llms-url" id="flagos-llms-zh">https://docs.flagos.io/projects/FlagOS-Compressor/zh-CN/latest/llms.txt</code>'
+        '<button class="flagos-copy-btn" aria-label="复制链接">复制</button>'
+        "</span>"
+    ),
 }
 
 htmlhelp_basename = "FlagOSCompressordoc"

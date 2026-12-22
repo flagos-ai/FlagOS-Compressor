@@ -77,6 +77,14 @@ Recover from common configuration, validation, and model-family issues.
 ::::
 
 ```{toctree}
+:caption: Release notes
+:maxdepth: 1
+:hidden:
+
+release-notes
+```
+
+```{toctree}
 :caption: Tutorial
 :maxdepth: 2
 :hidden:
