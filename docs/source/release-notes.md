@@ -2,10 +2,6 @@
 
 ## 0.2.0
 
-### New pages
-
-No new top-level pages were added in this release.
-
 ### Updated pages
 
 **Reference**
@@ -26,10 +22,6 @@ No new top-level pages were added in this release.
 **Configuration**
 
 - `conf.py` — Updated `release` from `0.1.0` to `0.2.0`.
-
-### Translation
-
-Chinese (zh_CN) translations for all updated pages require `.po` file updates. Run `make gettext` and `sphinx-intl update -p _build/gettext -l zh_CN` from the `docs/` directory to generate new translation entries.
 
 ## 0.1.0
 
