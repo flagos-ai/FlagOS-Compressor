@@ -27,13 +27,9 @@ No new top-level pages were added in this release.
 
 - `conf.py` — Updated `release` from `0.1.0` to `0.2.0`.
 
-### Infrastructure
+### Translation
 
-- `requirements.txt` — added `sphinx-llm>=0.2.1` and `sphinx-intl`
-- `conf.py` — enabled `sphinx_llm.txt` extension; generates `llms.txt` and `llms-full.txt` on HTML build
-- `conf.py` — added bilingual announcement banner (English / Chinese) with llms.txt URL and copy button
-- `_static/css/custom.css` — banner layout and copy button styles; language switching via `:lang()` selector
-- `_static/js/custom.js` — copy-to-clipboard handler for banner button
+Chinese (zh_CN) translations for all updated pages require `.po` file updates. Run `make gettext` and `sphinx-intl update -p _build/gettext -l zh_CN` from the `docs/` directory to generate new translation entries.
 
 ## 0.1.0
 
