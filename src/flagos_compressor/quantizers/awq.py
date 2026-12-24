@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import copy
+import gc
+import logging
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import wraps
 from typing import Any
 
 import torch
 from torch import nn
+
+logger = logging.getLogger(__name__)
+
+_REFERENCE_CACHE_RATIO = 0.05
 
 
 @dataclass(frozen=True)
@@ -78,17 +85,30 @@ def _first_tensor(output: Any) -> torch.Tensor:
     raise TypeError(f"Cannot extract a tensor from {type(output).__name__}")
 
 
-def _mse_chunked(left: torch.Tensor, right: torch.Tensor, max_bytes: int) -> float:
+def _reference_budget(device: torch.device) -> int:
+    """Bound replay snapshots so expanded attention cannot fill device memory."""
+    if device.type == "cpu":
+        return 0
+    try:
+        free, total = torch.get_device_module(device).mem_get_info(device)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return 0
+    return min(int(total * _REFERENCE_CACHE_RATIO), free)
+
+
+def _mse_chunked(left: torch.Tensor, right: torch.Tensor, max_bytes: int) -> torch.Tensor:
     if left.shape != right.shape:
         raise ValueError("AWQ reference and candidate output shapes differ")
     left = left.reshape(-1)
     right = right.reshape(-1)
     chunk_size = max(1, min(left.numel(), max_bytes // (left.element_size() * 2)))
-    loss = 0.0
+    # Match FP32 chunk reductions on accelerators and Python float precision on CPU.
+    dtype = torch.float64 if right.device.type == "cpu" else torch.float32
+    loss = torch.zeros((), device=right.device, dtype=dtype)
     for lchunk, rchunk in zip(
         torch.split(left, chunk_size), torch.split(right, chunk_size)
     ):
-        loss += (lchunk.to(rchunk.device).float() - rchunk.float()).pow(2).sum().item()
+        loss.add_((lchunk.to(rchunk.device).float() - rchunk.float()).pow(2).sum())
     return loss / max(1, left.numel())
 
 
@@ -125,7 +145,34 @@ def _power_of_two_scales(scales: torch.Tensor, previous: nn.Module | None) -> to
     return result
 
 
+def _retry_with_cpu_references(search):
+    @wraps(search)
+    def wrapped(module, linears, inputs, **options):
+        linears = list(linears)
+        try:
+            return search(module, linears, inputs, **options)
+        except RuntimeError as error:
+            from ..calibration.parallel import is_oom
+
+            if not is_oom(error) or options.get("_offload_reference"):
+                raise
+            if getattr(module, "iter_outputs", None) is None:
+                raise
+            device = next(module.parameters()).device
+            if device.type == "cpu":
+                raise
+            logger.warning("AWQ scale search OOM on %s, retrying with CPU references", device)
+
+        # Leave the exception scope and release worker tracebacks before retrying.
+        gc.collect()
+        options["_offload_reference"] = True
+        return search(module, linears, inputs, **options)
+
+    return wrapped
+
+
 @torch.no_grad()
+@_retry_with_cpu_references
 def search_awq_scale(
     module: nn.Module,
     linears: Iterable[nn.Linear],
@@ -141,9 +188,9 @@ def search_awq_scale(
     scale_mode: str = "continuous",
     previous: nn.Module | None = None,
     execution=None,
+    _offload_reference: bool = False,
 ) -> torch.Tensor:
     """Run AutoAWQ's output-MSE grid search for one scaling relationship."""
-    linears = list(linears)
     if not linears:
         raise ValueError("AWQ scale search requires at least one Linear")
     if scale_mode not in {"continuous", "power_of_two"}:
@@ -200,11 +247,23 @@ def search_awq_scale(
         if kwargs:
             raise ValueError("AWQ replay must capture arguments for every call")
         # DeepSeek's expanded attention projections can produce tens of GiB
-        # across the calibration corpus. Keep every reference on the host and
-        # compare candidates one call at a time, preserving the full MSE.
+        # across the calibration corpus. Keep references exceeding the device
+        # budget on the host and compare candidates one call at a time,
+        # preserving the full MSE.
+        remaining = {}
         reference_chunks = []
         for output in replay_outputs(inputs):
-            reference_chunks.append(output.detach().to("cpu", copy=True))
+            # Snapshot split views and reusable buffers on their owning device.
+            target = "cpu"
+            if not _offload_reference and output.device.type != "cpu":
+                owner = output.device
+                if owner not in remaining:
+                    remaining[owner] = _reference_budget(owner)
+                size = output.numel() * output.element_size()
+                if size <= remaining[owner]:
+                    remaining[owner] -= size
+                    target = owner
+            reference_chunks.append(output.detach().to(target, copy=True))
             del output
         if not reference_chunks:
             raise ValueError("AWQ replay produced no reference outputs")
@@ -251,20 +310,20 @@ def search_awq_scale(
                     quantize_candidate(index, linear)
             if reference_chunks is None:
                 candidate = forward()
-                error = _mse_chunked(reference, candidate, max_chunk_memory)
+                error = _mse_chunked(reference, candidate, max_chunk_memory).item()
             else:
-                squared_error, elements = 0.0, 0
+                dtype = torch.float64 if device.type == "cpu" else torch.float32
+                squared_error = torch.zeros((), device=device, dtype=dtype)
+                elements = 0
                 for reference_chunk, candidate in zip(
                     reference_chunks, replay_outputs(inputs), strict=True
                 ):
                     count = candidate.numel()
-                    squared_error += (
-                        _mse_chunked(reference_chunk, candidate, max_chunk_memory)
-                        * count
-                    )
+                    mse = _mse_chunked(reference_chunk, candidate, max_chunk_memory)
+                    squared_error += mse.to(device) * count
                     elements += count
                     del candidate
-                error = squared_error / max(elements, 1)
+                error = squared_error.item() / max(elements, 1)
             if error < best_error:
                 best_error = error
                 best_scales = scales.detach().clone()

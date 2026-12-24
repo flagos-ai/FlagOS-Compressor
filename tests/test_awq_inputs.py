@@ -228,3 +228,129 @@ def test_streamed_scale_search_releases_each_device_output_and_restores_on_failu
     with pytest.raises(RuntimeError, match="candidate replay"):
         search_awq_scale(replay, [module], torch.cat(features), group_size=4, n_grid=2)
     torch.testing.assert_close(module.weight, original, rtol=0, atol=0)
+
+
+def test_awq_chunked_mse_reads_one_loss_per_candidate(monkeypatch):
+    module = nn.Linear(8, 8, bias=False)
+    inputs = torch.randn(3, 8)
+    calls = [AWQCall.capture((x,), {}) for x in inputs.split([1, 2])]
+    original_item = torch.Tensor.item
+    reads = []
+
+    def track_item(tensor):
+        if tensor.is_floating_point():
+            reads.append(tensor.dtype)
+        return original_item(tensor)
+
+    monkeypatch.setattr(torch.Tensor, "item", track_item)
+    search_awq_scale(
+        AWQReplay(module, calls), [module], inputs, group_size=4,
+        max_chunk_memory=8, n_grid=3,
+    )
+    assert reads == [torch.float64] * 3
+
+
+def test_awq_reference_budget(monkeypatch):
+    from flagos_compressor.quantizers.awq import _reference_budget
+
+    def memory(device):
+        if device.index == 2:
+            raise RuntimeError("query unavailable")
+        if device.index == 0:
+            return 4096, 16 * 1024**3
+        if device.index == 1:
+            return 8 * 1024**3, 32 * 1024**3
+        return 0, 16 * 1024**3
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", memory)
+    assert _reference_budget(torch.device("cpu")) == 0
+    assert _reference_budget(torch.device("cuda:0")) == 4096
+    assert _reference_budget(torch.device("cuda:1")) == 32 * 1024**3 // 20
+    assert _reference_budget(torch.device("cuda:2")) == 0
+    assert _reference_budget(torch.device("cuda:3")) == 0
+
+
+@pytest.mark.parametrize("bits", [4, 8])
+def test_awq_replay_device_references_and_oom_retry(monkeypatch, bits):
+    if not torch.cuda.is_available():
+        pytest.skip("requires CUDA")
+    from flagos_compressor.quantizers import awq
+
+    torch.manual_seed(48)
+    module = nn.Linear(8, 8, bias=False, device="cuda")
+    inputs = torch.randn(3, 8, device="cuda")
+    calls = [AWQCall.capture((x,), {}) for x in inputs.split([1, 2])]
+    replay = AWQReplay(module, calls)
+    original = module.weight.detach().clone()
+    mse = awq._mse_chunked
+    devices = []
+    probe = torch.arange(4, device="cuda", dtype=torch.float32)
+    assert mse(torch.zeros(4), probe, 8).item() == 3.5
+
+    def track_mse(left, right, max_bytes):
+        devices.append(left.device)
+        loss = mse(left, right, max_bytes)
+        assert loss.device == right.device == inputs.device
+        return loss
+
+    monkeypatch.setattr(awq, "_mse_chunked", track_mse)
+
+    def search():
+        devices.clear()
+        return search_awq_scale(
+            replay, iter([module]), inputs, linear_schemes=[(bits, 4, False)],
+            max_chunk_memory=32, n_grid=3,
+        )
+
+    baseline = search()
+    assert devices == [inputs.device] * 6
+    assert torch.equal(module.weight, original)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(awq, "_reference_budget", lambda device: 32)
+        assert torch.equal(search(), baseline)
+        assert devices == [inputs.device, torch.device("cpu")] * 3
+
+    # Inject failures without exhausting memory. Two calls produce references,
+    # then each candidate replays the same two calls.
+    forward = module.forward
+    clone = torch.Tensor.clone
+    for failure in ("reference", "weight", "candidate"):
+        failed = False
+        calls_seen = 0
+
+        def fail_forward(x):
+            nonlocal calls_seen, failed
+            calls_seen += 1
+            if (failure, calls_seen) in {("reference", 2), ("candidate", 4)}:
+                failed = True
+                raise torch.OutOfMemoryError("mock forward OOM")
+            return forward(x)
+
+        def fail_clone(tensor, *args, **kwargs):
+            nonlocal failed
+            if failure == "weight" and not failed and tensor.data_ptr() == module.weight.data_ptr():
+                failed = True
+                raise RuntimeError("out of memory")
+            return clone(tensor, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "forward", fail_forward)
+            patch.setattr(torch.Tensor, "clone", fail_clone)
+            assert torch.equal(search(), baseline)
+        assert failed
+        assert devices[-6:] == [torch.device("cpu")] * 6
+        assert torch.equal(module.weight, original)
+
+    for error, attempts in [(torch.OutOfMemoryError("OOM"), 2), (RuntimeError("bad input"), 1)]:
+        calls_seen = 0
+
+        def always_fail(x):
+            nonlocal calls_seen
+            calls_seen += 1
+            raise error
+
+        monkeypatch.setattr(module, "forward", always_fail)
+        with pytest.raises(type(error), match=str(error)):
+            search()
+        assert calls_seen == attempts
