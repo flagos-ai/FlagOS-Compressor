@@ -17,7 +17,10 @@ import weakref
 import torch
 from torch import nn
 
+from flagos_compressor.core.dtypes import dtype_name
+
 from .modeling import move_to_device, prepare_forward_kwargs
+from .mappings import _is_native_expert_container
 
 
 def _input_tensor(args, kwargs):
@@ -115,6 +118,10 @@ class AWQConsumerDiscovery:
             added = tuple(name for name in direct if name not in mapping.linear_names)
             balanced = mapping.linear_names + added
             reasons = []
+            if mapping.expert_root and any(
+                name.rpartition(".")[0] != mapping.expert_root for name in balanced
+            ):
+                reasons.append("observed a consumer outside the selected expert")
             if mapping.previous_name in self.producer_failures:
                 reasons.append("producer activation identity/version was unavailable")
             for name in direct:
@@ -177,11 +184,43 @@ def _state_leaves(value, path, seen=None):
             yield from _state_leaves(item, f"{path}.{key}", seen)
 
 
+def _route_indices(args, kwargs):
+    """Extract route IDs only from the expert-container call signature."""
+    for key in ("top_k_index", "indices", "expert_indices"):
+        value = kwargs.get(key)
+        if isinstance(value, torch.Tensor) and not value.is_floating_point():
+            return value
+    if len(args) > 1:
+        value = args[1]
+        if isinstance(value, torch.Tensor) and not value.is_floating_point():
+            return value
+    return None
+
+
 def _checked_outputs(output, kwargs):
     values = dict(_tensor_leaves(output))
     for name in ("shared", "past_key_value", "past_key_values"):
         values.update(_state_leaves(kwargs.get(name), name))
     return values
+
+
+class AWQScalingToleranceError(RuntimeError):
+    """A finite, floating-point output exceeded its scaling tolerance."""
+
+    CONTEXT = (
+        "AWQ scaling changed the layer before quantization. Layer weights will be "
+        "restored; check missing consumers, nonlinear operations, shared parameters "
+        "or stateful forward behavior. No quantized weights from this layer were "
+        "produced."
+    )
+
+    def __init__(self, sample_index, output, metrics):
+        self.sample_index = sample_index
+        self.output = output
+        self.metrics = dict(metrics)
+        self.tolerance = self.metrics["tolerance"]
+        detail = f"sample {sample_index}, {output}: {self.metrics}"
+        super().__init__(f"{self.CONTEXT} ({detail})")
 
 
 class AWQScalingCheck:
@@ -192,13 +231,18 @@ class AWQScalingCheck:
     passed to subsequent V4.1 layers in ``shared`` is checked as well.
     """
 
-    def __init__(self, layer, samples, *, max_samples=4):
+    def __init__(self, layer, samples, *, max_samples=4, check_expert_routes=False):
         if not samples:
             raise ValueError("AWQ scaling verification requires calibration samples")
         count = min(len(samples), max_samples)
         self.indices = sorted({round(i * (len(samples) - 1) / max(count - 1, 1))
                                for i in range(count)})
         self.references = {}
+        self.check_expert_routes = check_expert_routes
+        self.expert_routes = {}
+        self.route_modules = set()
+        self.route_unverified_reasons = set()
+        self.route_counts = defaultdict(int)
         self.branches_captured = False
         self.branch_references = {}
         self.branch_exclusions = set()
@@ -215,18 +259,43 @@ class AWQScalingCheck:
                            "float16": {"relative_rms": 0.002, "absolute_over_rms": 0.02, "relative_elementwise": 0.002},
                            "float32": {"relative_rms": 1e-5, "absolute_over_rms": 1e-4, "relative_elementwise": 1e-5}},
                        "elementwise_bound": "abs(error) <= atol * reference_rms + rtol * abs(reference)",
-                       "mappings": [], "applied_mappings": 0}
+                       "mappings": [], "applied_mappings": 0,
+                       "checked_route_calls": 0,
+                       "routing_verified": False if check_expert_routes else None}
 
     def begin_sample(self, index):
         self.current_index = index
         self.branch_values = {}
         self.branch_shapes = {}
         self.branch_counts.clear()
+        self.route_counts.clear()
 
     @contextmanager
     def capture_branches(self, layer):
         self.branches_captured = True
         handles = []
+        def observe_routes(name, args, kwargs):
+            index = self.current_index
+            if index not in self.indices:
+                return
+            ids = _route_indices(args, kwargs)
+            if ids is None:
+                self.route_unverified_reasons.add(
+                    f"{name}: route indices were not present in the call")
+                return
+            call = self.route_counts[name]
+            key = (index, name, call)
+            self.route_counts[name] += 1
+            if index in self.references:
+                self.report["checked_route_calls"] += 1
+                if key not in self.expert_routes or not torch.equal(
+                    ids.cpu(), self.expert_routes[key]
+                ):
+                    raise RuntimeError(f"sample {index}: expert routing changed in {name}")
+            else:
+                self.expert_routes[key] = ids.detach().to("cpu", copy=True)
+            self.branch_shapes[f"routing.{name}[{key[-1]}]"] = tuple(ids.shape)
+
         def observe_branch(name, output):
             if self.current_index not in self.indices:
                 return
@@ -240,6 +309,11 @@ class AWQScalingCheck:
                 self.branch_values[path] = flat[::step].to("cpu", copy=True)
         try:
             for name, module in layer.named_modules():
+                if self.check_expert_routes and _is_native_expert_container(module):
+                    self.route_modules.add(name)
+                    handles.append(module.register_forward_pre_hook(
+                        lambda _m, args, kwargs, name=name: observe_routes(name, args, kwargs),
+                        with_kwargs=True))
                 if isinstance(module, nn.Linear):
                     handles.append(module.register_forward_hook(
                         lambda _m, _a, out, name=name: observe_branch(name, out)))
@@ -269,9 +343,9 @@ class AWQScalingCheck:
         # FP32 copy of a large activation tensor.
         # Use each output's dtype, rather than a loose BF16 tolerance merely
         # because some unrelated parameter in the layer happens to be BF16.
-        rms_tolerance, max_tolerance = {
-            torch.bfloat16: (0.02, 0.2), torch.float16: (0.002, 0.02),
-        }.get(reference.dtype, (1e-5, 1e-4))
+        output_dtype = dtype_name(reference.dtype)
+        tolerances = self.report["tolerances_by_output_dtype"]
+        tolerance = tolerances.get(output_dtype, tolerances["float32"])
         reference, value = reference.reshape(-1), value.reshape(-1)
         squared_error, squared_reference, max_error = 0.0, 0.0, 0.0
         for start in range(0, reference.numel(), 1048576):
@@ -292,31 +366,53 @@ class AWQScalingCheck:
         for start in range(0, reference.numel(), 1048576):
             ref = reference[start:start + 1048576].float()
             difference = (value[start:start + 1048576].float() - ref).abs()
-            allowance = max_tolerance * rms + rms_tolerance * ref.abs()
+            allowance = tolerance["absolute_over_rms"] * rms + tolerance["relative_elementwise"] * ref.abs()
             if difference.numel():
                 normalized_bound = max(normalized_bound, (difference / allowance).max().item())
-        return (relative_rms <= rms_tolerance and normalized_bound <= 1.0), {
-            "relative_rms_error": relative_rms, "max_error_over_rms": normalized_max,
-            "max_error_over_elementwise_tolerance": normalized_bound}
+        return (relative_rms <= tolerance["relative_rms"] and normalized_bound <= 1.0), {
+            "output_dtype": output_dtype,
+            "tolerance": tolerance.copy(),
+            "relative_rms_error": relative_rms,
+            "max_error_over_rms": normalized_max,
+            "max_error_over_elementwise_tolerance": normalized_bound,
+        }
 
     @torch.no_grad()
     def verify(self, layer, samples, device):
+        self.report.pop("failure", None)
+        self.report.pop("error", None)
         self.report["checked_samples"] = 0
         self.report["max_relative_rms_error"] = 0.0
         self.report["checked_branch_calls"] = 0
         try:
             with self.capture_branches(layer) if self.branches_captured else nullcontext():
                 self._verify_samples(layer, samples, device)
+            if self.check_expert_routes:
+                if not self.route_modules:
+                    self.route_unverified_reasons.add(
+                        "no observable expert route container was found")
+                elif not self.expert_routes:
+                    self.route_unverified_reasons.add(
+                        "observable expert containers did not execute a routed call")
+                if self.route_unverified_reasons:
+                    self.report["routing_verified"] = False
+                    self.report["routing_unverified_reason"] = "; ".join(
+                        sorted(self.route_unverified_reasons))
+                else:
+                    self.report["routing_verified"] = True
             self.report["state"] = "passed"
         except Exception as exc:
             self.report.update(state="failed", error=str(exc))
+            if isinstance(exc, AWQScalingToleranceError):
+                raise
             raise RuntimeError(
                 f"AWQ scaling changed the layer before quantization ({exc}). "
                 "Layer weights will be restored; check missing consumers, nonlinear "
                 "operations, shared parameters or stateful forward behavior. "
                 "No quantized weights from this layer were produced.") from exc
-        finally:
+        else:
             self.references.clear()
+            self.expert_routes.clear()
             self.branch_references.clear()
             self.branch_values.clear()
 
@@ -367,6 +463,8 @@ class AWQScalingCheck:
                     self.report["max_relative_rms_error"], error.get("relative_rms_error", 0.0))
                 if not ok:
                     self.report["failure"] = {"sample_index": index, "output": name, **error}
+                    if "relative_rms_error" in error:
+                        raise AWQScalingToleranceError(index, name, error)
                     raise RuntimeError(f"sample {index}, {name}: {error}")
             self.report["checked_samples"] += 1
 

@@ -70,6 +70,7 @@ class AWQPolicy:
     apply_clip: bool = True
     n_grid: int = 20
     max_chunk_memory: int = 1024 * 1024 * 1024
+    mapping_scope: str = "all"
     scale_mode: str = "continuous"
 
     def __post_init__(self) -> None:
@@ -79,6 +80,8 @@ class AWQPolicy:
             raise ValueError("Only AutoAWQ GEMM checkpoint format is currently supported")
         if self.n_grid <= 0 or self.max_chunk_memory <= 0:
             raise ValueError("awq.n_grid and max_chunk_memory must be positive")
+        if self.mapping_scope not in {"all", "expert_local"}:
+            raise ValueError("awq.mapping_scope must be all or expert_local")
         if self.scale_mode not in {"continuous", "power_of_two"}:
             raise ValueError("awq.scale_mode must be continuous or power_of_two")
 

@@ -25,6 +25,21 @@ from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 logger = logging.getLogger(__name__)
 
 
+def validate_backend_device(backend: str, device: str | None) -> None:
+    """Reject an explicitly named device that belongs to another backend."""
+    if device is None:
+        return
+    backend = backend.lower()
+    try:
+        requested = torch.device(device)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid device {device!r}") from exc
+    if requested.type != backend:
+        raise ValueError(
+            f"Device {device!r} does not match --backend {backend!r}"
+        )
+
+
 def normalize_devices(backend: str, devices: list[str]) -> list[str]:
     """Accept device names or comma/space-separated indices without touching hardware."""
     normalized = []
@@ -34,6 +49,7 @@ def normalize_devices(backend: str, devices: list[str]) -> list[str]:
             if not value:
                 raise ValueError("--devices contains an empty device")
             name = f"{backend}:{value}" if value.isdigit() else value
+            validate_backend_device(backend, name)
             # Load optional device extensions before resolving names such as npu.
             candidate = build_backend(backend, name)
             device = candidate.device if backend != "cpu" else torch.device(name)
@@ -48,8 +64,8 @@ def normalize_devices(backend: str, devices: list[str]) -> list[str]:
     return normalized
 
 
-def _check_device(backend_name: str, device: str):
-    backend = build_backend(backend_name, device, fallback_policy="error")
+def _check_device(backend_name: str, device: str, fallback_policy: str):
+    backend = build_backend(backend_name, device, fallback_policy=fallback_policy)
     if not backend.is_available():
         raise RuntimeError(f"Parallel device {device} is unavailable")
     # Also check the index: is_available() alone only checks the device type.
@@ -71,14 +87,14 @@ def _source_snapshot(checkpoint: HfSafetensorsCheckpoint) -> dict:
     return {"metadata_sha256": metadata, "shards": shards}
 
 
-def _worker(source, output, plan, backend_name, device, tasks, results):
+def _worker(source, output, plan, backend_name, device, tasks, results, fallback_policy):
     shard = None
     try:
         import flagos_compressor.formats.register  # noqa: F401
         import flagos_compressor.quantizers.register  # noqa: F401
 
         torch.set_num_threads(2)
-        backend = _check_device(backend_name, device)
+        backend = _check_device(backend_name, device, fallback_policy)
         runtime = torch.get_device_module(backend.device)
         if callable(getattr(runtime, "set_device", None)):
             runtime.set_device(backend.device)
@@ -99,6 +115,7 @@ def execute_plan_parallel(
     *,
     backend: str,
     devices: list[str],
+    fallback_policy: str = "error",
 ) -> ConversionReport:
     """Run an MSE/conversion plan, merge once, and validate before marking complete.
 
@@ -126,7 +143,7 @@ def execute_plan_parallel(
     # Reject unavailable devices before creating any output. Spawn keeps parent
     # accelerator initialization out of child runtimes.
     for device in devices:
-        _check_device(backend, device)
+        _check_device(backend, device, fallback_policy)
     active_devices = devices[:min(len(devices), len(shards))]
     if len(active_devices) < len(devices):
         logger.warning("Only %d source shards; using %d of %d requested devices",
@@ -150,7 +167,7 @@ def execute_plan_parallel(
             tasks.put(None)
         for device in active_devices:
             process = context.Process(target=_worker, args=(
-                str(source), str(output), plan, backend, device, tasks, results,
+                str(source), str(output), plan, backend, device, tasks, results, fallback_policy,
             ))
             process.start()
             workers.append(process)

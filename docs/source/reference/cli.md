@@ -137,6 +137,11 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-apply-clip` / `--no-awq-apply-clip` | flag | true | Enable output-MSE clipping |
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
+| `--awq-scale-mode` | `continuous`, `power_of_two` | `continuous` | Choose continuous or power-of-two AWQ scaling. |
+| `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
+
+Recipes accept the corresponding keys `awq.scale_mode` and `awq.mapping_scope`.
+The layer report records the chosen scale mode and mapping scope.
 
 AWQ requires group strategy and A16 activations. Legacy GEMM exports require
 4-bit weights and zero points. Selector-local GPTQ-compatible exports support
@@ -156,6 +161,7 @@ requires symmetric W4. Check support for per-module overrides in that runtime.
 | `--autoround-momentum` | non-negative float | `0.0` | Optimizer momentum |
 | `--autoround-minmax-tuning` / `--no-autoround-minmax-tuning` | flag | true | Enable min/max tuning |
 | `--autoround-quantized-input` / `--no-autoround-quantized-input` | flag | true | Enable quantized-input cascading |
+| `--autoround-low-memory` / `--no-autoround-low-memory` | flag | false | Recompute quantized linears and accumulate AutoRound gradients on CPU. |
 
 AutoRound uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
 When importing an official AutoRound JSON configuration, the bridge recognizes
@@ -170,6 +176,12 @@ imported values.
 |--------|------|---------|-------------|
 | `--backend` | string | `cpu` | Backend name exposed by the local PyTorch environment |
 | `--device` | string | backend default | Device identifier |
+
+Use `quantize --strict-backend` for device validation. Backend-managed operations
+then raise on accelerator execution failures. Quantization otherwise allows
+these operations to retry on CPU. Sequential calibration and parallel workers
+still require the requested devices to be available. Direct PyTorch calls
+require a device trace to verify kernel placement.
 
 The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other registered PyTorch device extensions may be used with their actual backend name. An unavailable accelerator can trigger CPU fallback in the non-calibrated execution path. Treat fallback as functional evidence, not target-device performance evidence.
 

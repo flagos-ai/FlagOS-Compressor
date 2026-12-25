@@ -169,6 +169,21 @@ not to Hugging Face dataset loading. Calibrated GPTQ, AWQ, and AutoRound
 execution requires an available backend and does not silently fall back to
 CPU.
 
+## GPTQ Cholesky on large Hessians
+
+On some HIP accelerators, native POTRF can report a device memory fault for
+large GPTQ Hessians. With `FLAGOS_COMPRESSOR_CHOLESKY_IMPL` unset or set to
+`auto`, GPTQ uses a lazy-loaded Triton Cholesky for FP32 Hessians on HIP.
+The `blocked` and `triton` settings use the same dispatch rule. Other
+devices and dtypes use PyTorch Cholesky. Set the variable to `default` to
+explicitly select PyTorch Cholesky.
+
+If Python receives `Invalid address access` or `KERNEL VMFault`, the
+exception identifies the stage where the fault surfaced (Cholesky,
+triangular solve, or finite check), the device, shape, dtype, and requested
+implementation. Device errors may surface asynchronously. A non-positive-
+definite Hessian has a separate diagnostic about damping and calibration.
+
 ## What to record
 
 When reporting a failure, keep:

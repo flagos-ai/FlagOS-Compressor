@@ -19,7 +19,7 @@ from flagos_compressor.calibration.awq_safety import (
 )
 from flagos_compressor.calibration.inputs import LayerKwargs, samples_with_layer_kwargs
 from flagos_compressor.calibration.mappings import (
-    gptq_sequential_groups,
+    _routed_expert_owners, gptq_sequential_groups,
     infer_awq_mappings,
 )
 from flagos_compressor.calibration.modeling import (
@@ -108,26 +108,7 @@ def _validate_fused_moe_selection(
 
 def _routed_expert_linear_names(layer: nn.Module) -> set[str]:
     """Return native and linearized routed projections, excluding shared experts."""
-    from flagos_compressor.calibration.moe import LinearExperts2D
-
-    names = {
-        name
-        for name, module in layer.named_modules()
-        if name
-        and isinstance(module, nn.Linear)
-        and "moe.routed" in classify_weight(f"{name}.weight")[1]
-    }
-    # Also retain ownership-based discovery for linearized banks with custom
-    # paths that do not carry the conventional ``experts`` name.
-    for root, module in layer.named_modules():
-        if not isinstance(module, LinearExperts2D):
-            continue
-        names.update(
-            f"{root}.{name}" if root else name
-            for name, child in module.named_modules()
-            if name and isinstance(child, nn.Linear)
-        )
-    return names
+    return set(_routed_expert_owners(layer))
 
 
 def _require_routed_expert_coverage(
@@ -840,9 +821,11 @@ def quantize_layer_awq(
 
     place_layer(layer, device)
     modules = dict(layer.named_modules())
-    mappings = infer_awq_mappings(layer, set(linears))
+    mappings = infer_awq_mappings(layer, set(linears), mapping_scope=policy.awq.mapping_scope)
     discovery = AWQConsumerDiscovery(layer, mappings)
-    scaling_check = AWQScalingCheck(layer, samples)
+    routed_selected = _routed_expert_linear_names(layer) & set(linears)
+    check_routes = bool(routed_selected)
+    scaling_check = AWQScalingCheck(layer, samples, check_expert_routes=check_routes)
     scaling_check.report["scale_mode"] = policy.awq.scale_mode
     if scaling_report is not None:
         scaling_report.update(scaling_check.report)
@@ -882,11 +865,14 @@ def quantize_layer_awq(
         for handle in handles:
             handle.remove()
     mappings, scaling_check.report["mappings"] = discovery.resolve()
+
     inputs = {
         name: torch.cat(nonempty, dim=0)
         for name, values in features.items()
         if (nonempty := [value for value in values if value.numel()])
     }
+    features.clear()
+
     for name in linears:
         if name in inputs:
             _observe_rows(coverage, name, inputs[name])
@@ -898,10 +884,14 @@ def quantize_layer_awq(
         unobserved_policy=policy.calibration.unobserved_policy,
     )
 
-    try:
+    report = scaling_check.report
+    report["mapping_scope"] = policy.awq.mapping_scope
+
+    def verify_scales():
+        scaled_inputs = inputs.copy()
         with AWQScaleTransaction(layer) as transaction:
             for mapping in mappings:
-                if mapping.input_name not in inputs:
+                if mapping.input_name not in scaled_inputs:
                     continue
                 previous = modules[mapping.previous_name]
                 search_linears = [linears[name] for name in mapping.quantized_names]
@@ -911,7 +901,7 @@ def quantize_layer_awq(
                 scales = search_awq_scale(
                     inspect_module,
                     search_linears,
-                    inputs[mapping.input_name],
+                    scaled_inputs[mapping.input_name],
                     group_size=int(policy.group_size or 128),
                     zero_point=policy.awq.zero_point,
                     duo_scaling=policy.awq.duo_scaling,
@@ -933,9 +923,15 @@ def quantize_layer_awq(
                 scaling_check.branch_exclusions.add(mapping.previous_name)
                 scaling_check.report["applied_mappings"] += 1
                 for name in mapping.linear_names:
-                    if name in inputs:
-                        inputs[name].div_(scales.view(1, -1))
+                    if name in scaled_inputs:
+                        scaled_inputs[name].div_(scales.view(1, -1))
             scaling_check.verify(layer, samples, device)
+        return scaled_inputs
+
+    try:
+        scaling_check.branch_exclusions.clear()
+        report.update(applied_mappings=0, scale_strategy="searched")
+        inputs = verify_scales()
     except Exception as exc:
         scaling_check.report.update(state="failed", error=str(exc), weights_restored=True)
         raise

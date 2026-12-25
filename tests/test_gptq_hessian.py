@@ -3,10 +3,48 @@ import torch
 
 import flagos_compressor.quantizers.gptq as gptq_module
 from flagos_compressor.quantizers.gptq import (
-    GPTQQuantizer, _blocked_cholesky, _blocked_triangular_inverse, _inverse_hessian_factor,
+    GPTQQuantizer, _blocked_cholesky, _blocked_triangular_inverse,
+    _inverse_hessian_factor, cholesky_lower,
 )
 
 
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or not torch.version.hip,
+    reason="requires a HIP accelerator",
+)
+def test_triton_cholesky_partial_tile(monkeypatch):
+    monkeypatch.delenv("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", raising=False)
+    matrix = torch.eye(33, device="cuda")
+    matrix[0, -1] = matrix[-1, 0] = 0.5
+    factor = cholesky_lower(matrix)
+    torch.testing.assert_close(factor @ factor.T, matrix)
+
+
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or not torch.version.hip,
+    reason="requires a HIP accelerator",
+)
+def test_triton_cholesky_multiple_tiles_and_tail(monkeypatch):
+    monkeypatch.setenv("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "triton")
+    generator = torch.Generator(device="cuda").manual_seed(97)
+    inputs = torch.randn(97, 128, generator=generator, device="cuda")
+    matrix = inputs @ inputs.T / inputs.shape[1]
+    matrix.diagonal().add_(0.01 * matrix.diagonal().mean())
+    original = matrix.clone()
+
+    factor = cholesky_lower(matrix)
+
+    residual = (factor @ factor.T - matrix).norm() / matrix.norm()
+    assert residual.item() < 1e-4
+    assert torch.count_nonzero(factor.triu(1)) == 0
+    assert torch.all(factor.diagonal() > 0)
+    torch.testing.assert_close(matrix, original, rtol=0, atol=0)
+
+
+def test_unknown_cholesky_implementation(monkeypatch):
+    monkeypatch.setenv("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "typo")
+    with pytest.raises(ValueError, match="Unknown Cholesky implementation"):
+        _inverse_hessian_factor(torch.eye(2))
 @pytest.mark.parametrize("size,block_size", [(17, 8), (64, 16), (65, 16)])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_blocked_cholesky_matches_independent_factor(size, block_size, dtype):
@@ -183,3 +221,23 @@ def test_device_errors_keep_the_original_diagnostic(monkeypatch, operation):
     with pytest.raises(RuntimeError) as raised:
         _inverse_hessian_factor(torch.eye(2))
     assert raised.value is error
+
+
+@pytest.mark.parametrize("module,operation,stage,error", [
+    (torch.linalg, "cholesky", "Cholesky", torch.linalg.LinAlgError("INVALID ADDRESS ACCESS")),
+    (torch.linalg, "solve_triangular", "triangular solve", RuntimeError("KERNEL VMFault")),
+    (torch, "isfinite", "finite check", RuntimeError("kernel vmfault")),
+])
+def test_memory_faults_are_identified(monkeypatch, module, operation, stage, error):
+    def unsupported(*args, **kwargs):
+        raise error
+
+    monkeypatch.setenv("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "blocked")
+    monkeypatch.setattr(module, operation, unsupported)
+    with pytest.raises(RuntimeError, match="Device memory fault") as raised:
+        _inverse_hessian_factor(torch.eye(2))
+    assert raised.value.__cause__ is error
+    diagnostic = str(raised.value)
+    assert f"({stage})" in diagnostic
+    assert "device=cpu, shape=(2, 2), dtype=torch.float32, implementation=blocked" in diagnostic
+    assert str(error) in diagnostic

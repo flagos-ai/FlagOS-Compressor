@@ -489,6 +489,7 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
             "apply_clip",
             "n_grid",
             "max_chunk_memory",
+            "mapping_scope",
             "scale_mode",
         },
     )
@@ -507,6 +508,7 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
         max_chunk_memory=int(
             value("awq_max_chunk_memory", "max_chunk_memory", 1024 * 1024 * 1024)
         ),
+        mapping_scope=str(value("awq_mapping_scope", "mapping_scope", "all")),
     )
 
 

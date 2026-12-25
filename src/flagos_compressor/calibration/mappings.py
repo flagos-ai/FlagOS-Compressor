@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from torch import nn
+
+from flagos_compressor.inspect.tensor_classifier import classify_weight
 
 
 @dataclass(frozen=True)
@@ -14,6 +16,7 @@ class AWQMapping:
     linear_names: tuple[str, ...]
     inspect_name: str
     input_name: str
+    expert_root: str | None = None
 
 
 def gptq_sequential_groups(names: list[str]) -> list[list[str]]:
@@ -111,7 +114,50 @@ def _has_clipped_up_activation(module):
     return isinstance(limit, (int, float)) and 0 < limit < float("inf")
 
 
-def infer_awq_mappings(layer: nn.Module, selected: set[str]) -> list[AWQMapping]:
+def _is_native_expert_container(module: nn.Module) -> bool:
+    """Recognize a custom expert bank by ownership and its custom forward."""
+    from .moe import LinearExperts2D
+
+    if isinstance(module, LinearExperts2D):
+        return True
+    if not isinstance(module, nn.ModuleList) or type(module).forward is nn.ModuleList.forward:
+        return False
+    children = list(module.children())
+    return bool(children) and all(
+        sum(isinstance(descendant, nn.Linear) for descendant in child.modules()) >= 2
+        for child in children
+    )
+
+
+def _routed_expert_owners(layer: nn.Module) -> dict[str, str]:
+    """Return routed Linear names and their immediate expert owners."""
+    modules = dict(layer.named_modules())
+    owners: dict[str, str] = {}
+    for root, module in modules.items():
+        if not _is_native_expert_container(module):
+            continue
+        for index, child in module.named_children():
+            expert_root = f"{root}.{index}" if root else index
+            for name, descendant in child.named_modules():
+                if name and isinstance(descendant, nn.Linear):
+                    owners[f"{expert_root}.{name}"] = expert_root
+    # Keep compatibility with native Transformers layouts whose expert bank is
+    # represented by ordinary modules and is classified by its weight path.
+    for name, module in modules.items():
+        if not name or not isinstance(module, nn.Linear):
+            continue
+        _, tags = classify_weight(f"{name}.weight")
+        if "moe.routed" in tags:
+            owners.setdefault(name, name.rpartition(".")[0])
+    return owners
+
+
+def infer_awq_mappings(
+    layer: nn.Module,
+    selected: set[str],
+    *,
+    mapping_scope: str = "all",
+) -> list[AWQMapping]:
     """Infer AutoAWQ scale relations from common Transformers module structure."""
     modules = dict(layer.named_modules())
     mappings: list[AWQMapping] = []
@@ -295,7 +341,31 @@ def infer_awq_mappings(layer: nn.Module, selected: set[str]) -> list[AWQMapping]
                         down_name,
                     )
                 )
-    return mappings
+    if mapping_scope == "all":
+        return mappings
+    if mapping_scope != "expert_local":
+        raise ValueError(f"Unknown AWQ mapping scope: {mapping_scope}")
+    routed_owners = _routed_expert_owners(layer)
+    if not routed_owners and not any(
+        "moe" in classify_weight(f"{name}.weight")[1]
+        for name, module in modules.items()
+        if name and isinstance(module, nn.Linear)
+    ):
+        return mappings
+    local = []
+    for mapping in mappings:
+        _, tags = classify_weight(f"{mapping.previous_name}.weight")
+        parent = mapping.previous_name.rpartition(".")[0]
+        expert_root = routed_owners.get(mapping.previous_name)
+        if expert_root and all(
+            routed_owners.get(name) == expert_root for name in mapping.linear_names
+        ):
+            local.append(replace(mapping, expert_root=expert_root))
+        elif "moe" in tags and all(
+            name.rpartition(".")[0] == parent for name in mapping.linear_names
+        ):
+            local.append(replace(mapping, expert_root=parent))
+    return local
 
 
 __all__ = ["AWQMapping", "gptq_sequential_groups", "infer_awq_mappings"]
