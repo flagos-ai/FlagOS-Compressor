@@ -15,7 +15,7 @@ from torch import nn
 from flagos_compressor.calibration.runner import NativeQuantizedLayer, W8A8ChannelWeights
 from flagos_compressor.core.plan import ExecutionPlan, FormatSpec
 from flagos_compressor.core.planner import compressed_tensors_format
-from flagos_compressor.core.policy import QuantizationPolicy
+from flagos_compressor.core.policy import CalibrationPolicy, QuantizationPolicy
 from flagos_compressor.core.profile import TensorInfo
 from flagos_compressor.formats.compressed_tensors import CompressedTensorsW8A8ChannelwiseFormat
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
@@ -254,6 +254,23 @@ def prepare_w8a8_output(model_source, destination, *, original_source=None):
     return checkpoint
 
 
+def _calibration_metadata(calibration: CalibrationPolicy) -> dict[str, Any]:
+    """Keep calibration texts and source identifiers out of distributed checkpoints."""
+    data = calibration.data
+    if isinstance(data, tuple):
+        source_type = "inline"
+    elif isinstance(data, str):
+        source_type = "file" if Path(data).exists() else "dataset"
+    else:
+        source_type = None
+    return {
+        "source_type": source_type,
+        "samples": calibration.samples,
+        "sequence_length": calibration.sequence_length,
+        "seed": calibration.seed,
+    }
+
+
 def save_w8a8(
     checkpoint: HfSafetensorsCheckpoint,
     destination: str | Path,
@@ -291,7 +308,7 @@ def save_w8a8(
         "fallback_linears": sum(layer.algorithm == "rtn" for layer in quantized.values()),
         "weight_zero_point": 0, "activation_zero_point": 0,
         "group_size": "full input width per output channel",
-        "calibration": asdict(policy.calibration),
+        "calibration": _calibration_metadata(policy.calibration),
         "calibration_blocks": calibration_blocks,
     }
     (output / "quantization_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
