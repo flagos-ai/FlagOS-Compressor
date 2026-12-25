@@ -25,6 +25,21 @@ from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 logger = logging.getLogger(__name__)
 
 
+def validate_backend_device(backend: str, device: str | None) -> None:
+    """Reject an explicitly named device that belongs to another backend."""
+    if device is None:
+        return
+    backend = backend.lower()
+    try:
+        requested = torch.device(device)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid device {device!r}") from exc
+    if requested.type != backend:
+        raise ValueError(
+            f"Device {device!r} does not match --backend {backend!r}"
+        )
+
+
 def normalize_devices(backend: str, devices: list[str]) -> list[str]:
     """Accept device names or comma/space-separated indices without touching hardware."""
     normalized = []
@@ -34,6 +49,7 @@ def normalize_devices(backend: str, devices: list[str]) -> list[str]:
             if not value:
                 raise ValueError("--devices contains an empty device")
             name = f"{backend}:{value}" if value.isdigit() else value
+            validate_backend_device(backend, name)
             # Load optional device extensions before resolving names such as npu.
             candidate = build_backend(backend, name)
             device = candidate.device if backend != "cpu" else torch.device(name)
