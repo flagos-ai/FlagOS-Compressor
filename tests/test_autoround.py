@@ -1,3 +1,6 @@
+import copy
+
+import pytest
 import torch
 
 import flagos_compressor.calibration.runner as calibration_runner
@@ -99,3 +102,107 @@ def test_autoround_evaluates_state_after_final_optimizer_step(monkeypatch):
     )
 
     assert calls == [True, True, False]
+
+
+@pytest.mark.parametrize("momentum", [0.0, 0.9])
+def test_sign_sgd_offload_preserves_accumulation_and_updates(momentum):
+    ordinary = torch.nn.Parameter(torch.tensor([1.0, -1.0, 0.5]))
+    offloaded = torch.nn.Parameter(ordinary.detach().clone())
+    reference = SignSGD([ordinary], lr=0.1, momentum=momentum)
+    optimizer = SignSGD([offloaded], lr=0.1, momentum=momentum, offload_gradients=True)
+    for step in range(3):
+        reference.zero_grad()
+        optimizer.zero_grad()
+        for gradient in [
+            torch.tensor([2.0, -3.0, 1.0]),
+            torch.tensor([-3.0, 2.0, -1.0]),
+        ]:
+            (ordinary * gradient * (-1) ** step).sum().backward()
+            (offloaded * gradient * (-1) ** step).sum().backward()
+            assert offloaded.grad is None
+        torch.testing.assert_close(
+            optimizer._cpu_gradients[offloaded], ordinary.grad, rtol=0, atol=0
+        )
+        reference.step()
+        optimizer.step()
+        torch.testing.assert_close(offloaded, ordinary, rtol=0, atol=0)
+    optimizer.close()
+    assert not optimizer._cpu_gradients
+    offloaded.sum().backward()
+    assert offloaded.grad is not None
+
+
+@pytest.mark.parametrize("bits", [4, 8])
+@pytest.mark.parametrize("input_grad", [False, True])
+def test_checkpointed_autoround_preserves_gradients_and_coverage(bits, input_grad):
+    torch.manual_seed(47)
+    linear = torch.nn.Linear(16, 8, bias=False).requires_grad_(False)
+    reference = AutoRoundLinear(
+        copy.deepcopy(linear), bits=bits, group_size=8, enable_minmax_tuning=True
+    )
+    checkpointed = AutoRoundLinear(
+        copy.deepcopy(linear),
+        bits=bits,
+        group_size=8,
+        enable_minmax_tuning=True,
+        low_memory=True,
+    )
+    x = torch.randn(2, 3, 16, requires_grad=input_grad)
+    y = x.detach().clone().requires_grad_(input_grad)
+    output = reference(x)
+    actual = checkpointed(y)
+    torch.testing.assert_close(actual, output, rtol=0, atol=0)
+    output.square().sum().backward()
+    actual.square().sum().backward()
+    for name in ["value", "min_scale", "max_scale"]:
+        torch.testing.assert_close(
+            getattr(checkpointed, name).grad,
+            getattr(reference, name).grad,
+            rtol=0,
+            atol=0,
+        )
+    if input_grad:
+        torch.testing.assert_close(y.grad, x.grad, rtol=0, atol=0)
+    assert checkpointed.num_forwards == 1
+    assert checkpointed.num_optimization_rows == 6
+
+
+def test_low_memory_block_preserves_optimized_weights_and_outputs():
+    class Block(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.up = torch.nn.Linear(16, 32, bias=False)
+            self.down = torch.nn.Linear(32, 16, bias=False)
+
+        def forward(self, hidden_states):
+            return self.down(torch.nn.functional.silu(self.up(hidden_states)))
+
+    torch.manual_seed(42)
+    reference = Block().eval()
+    low_memory = copy.deepcopy(reference)
+    samples = [((torch.randn(1, 4, 16),), {}) for _ in range(4)]
+    results = []
+    for block, enabled in [(reference, False), (low_memory, True)]:
+        policy = QuantizationPolicy(
+            include_names=(r"\.(up|down)\.weight$",),
+            method="autoround",
+            group_size=8,
+            autoround=AutoRoundPolicy(iters=4, batch_size=3, low_memory=enabled),
+        )
+        results.append(
+            calibration_runner.quantize_layer_autoround(
+                "layer",
+                block,
+                samples,
+                samples,
+                policy,
+                device=torch.device("cpu"),
+            )
+        )
+        assert not any(isinstance(m, AutoRoundLinear) for m in block.modules())
+    for actual, expected in zip(
+        low_memory.parameters(), reference.parameters(), strict=True
+    ):
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    for actual, expected in zip(results[1][2], results[0][2], strict=True):
+        torch.testing.assert_close(actual[0][0], expected[0][0], rtol=0, atol=0)

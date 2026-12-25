@@ -1,6 +1,5 @@
 import copy
 import json
-from dataclasses import replace
 
 import pytest
 import torch
@@ -61,37 +60,6 @@ def force_scale(monkeypatch):
                         lambda *args, **kwargs: torch.tensor([0.5, 2.0] * 4))
 
 
-@pytest.mark.parametrize("scale,expected", [(1.1, "power_of_two"), (2.0, "identity")])
-def test_numeric_retry_uses_original_weights_inputs_and_references(monkeypatch, scale, expected):
-    from flagos_compressor.calibration import runner
-
-    block = BranchedBlock("clone").eval()
-    original = copy.deepcopy(block.state_dict())
-    sample = torch.randn(1, 6, 8)
-    reference = block.input_layernorm(sample).detach().reshape(-1, 8)
-    monkeypatch.setattr(runner, "search_awq_scale", lambda *args, **kwargs: torch.full((8,), scale))
-    original_clip = runner.search_awq_clip
-    monkeypatch.setattr(runner, "should_skip_awq_clip", lambda name: False)
-
-    def check_clip(weight, inputs, **kwargs):
-        torch.testing.assert_close(inputs.reshape(-1, 8), reference, rtol=0, atol=0)
-        return original_clip(weight, inputs, **kwargs)
-
-    monkeypatch.setattr(runner, "search_awq_clip", check_clip)
-    selected = policy()
-    selected = replace(selected, awq=replace(selected.awq, scale_retry="power_of_two",
-                                              identity_fallback=True))
-    report = {}
-    result = runner.quantize_layer_awq("layer", block, [((sample,), {})], selected,
-                                       device=torch.device("cpu"), scaling_report=report)
-    assert result and report["state"] == "passed" and report["scale_strategy"] == expected
-    assert "failure" not in report and "error" not in report
-    attempts = [failure["strategy"] for failure in report["rejected_scaling"]]
-    assert attempts == (["searched"] if expected == "power_of_two" else ["searched", "power_of_two"])
-    torch.testing.assert_close(block.input_layernorm.weight, original["input_layernorm.weight"],
-                               rtol=0, atol=0)
-
-
 def test_expert_local_mappings_keep_shared_and_routed_pairs_and_dense_layers():
     block = BranchedBlock()
     mlp = block.mlp = nn.Module()
@@ -130,22 +98,6 @@ def test_expert_local_mappings_use_custom_container_ownership():
     assert [(item.previous_name, item.linear_names) for item in mappings] == [
         ("mlp.local_experts.0.up_proj", ("mlp.local_experts.0.down_proj",)),
     ]
-
-
-def test_power_of_two_retry_preserves_unrepresentable_offset_norm_channels():
-    class Qwen3_5RMSNorm(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.weight = nn.Parameter(torch.tensor([0.125, 0.001], dtype=torch.bfloat16))
-
-    norm = Qwen3_5RMSNorm()
-    linear = nn.Linear(2, 8, bias=False, dtype=torch.bfloat16)
-    original = norm.weight.detach().clone()
-    consumer = linear.weight.detach().clone()
-    scales = apply_awq_scale(norm, [linear], torch.tensor([1.9, 1.9]), power_of_two=True)
-    torch.testing.assert_close(scales, torch.tensor([2., 1.]))
-    torch.testing.assert_close((1 + norm.weight.float()) * scales, 1 + original.float(), rtol=0, atol=0)
-    torch.testing.assert_close(linear.weight.float(), consumer.float() * scales, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("mode", ["direct", "view"])
@@ -396,6 +348,56 @@ def test_check_rejects_unknown_activation_clamp():
     apply_awq_scale(block[0].up_proj, [block[0].down_proj], torch.full((8,), 2.))
     with pytest.raises(RuntimeError, match="scaling changed"):
         check.verify(block, samples, torch.device("cpu"))
+
+
+@pytest.mark.parametrize("change", ["route_count", "expert_identity", "many_calls"])
+def test_branch_structure_failure_records_routing_difference_without_large_dump(change):
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.experts = nn.ModuleList([nn.Linear(4, 4) for _ in range(20)])
+            self.rows = 1
+            self.first = 0
+            self.count = 1
+
+        def forward(self, x):
+            # Keep the public output fixed: branch structure is an independent
+            # safety check and must still reject changed routing.
+            for expert in self.experts[self.first:self.first + self.count]:
+                expert(x[:self.rows])
+            return torch.zeros_like(x)
+
+    from flagos_compressor.calibration.runner import _run_samples
+    block = RoutedBlock().eval()
+    samples = [((torch.ones(3, 4),), {})]
+    check = AWQScalingCheck(block, samples)
+    with check.capture_branches(block):
+        _run_samples(block, samples, torch.device("cpu"),
+                     before_forward=check.begin_sample, after_forward=check.observe)
+    if change == "route_count":
+        block.rows = 2
+    elif change == "expert_identity":
+        block.first = 1
+    else:
+        block.count = 20
+    with pytest.raises(RuntimeError, match="Linear branch call structure changed"):
+        check.verify(block, samples, torch.device("cpu"))
+    failure = check.report["failure"]
+    assert failure["reason"] == "linear_branch_structure_changed"
+    assert failure["sample_index"] == 0
+    assert check.report["state"] == "failed" and check.report["checked_samples"] == 0
+    if change == "route_count":
+        assert failure["reshaped_calls"] == 1
+        assert failure["differences"] == [{"output": "branch.experts.0[0]",
+                                           "expected_shape": [1, 4], "actual_shape": [2, 4]}]
+    elif change == "expert_identity":
+        assert failure["missing_calls"] == failure["unexpected_calls"] == 1
+        assert failure["differences"][0]["actual_shape"] is None
+        assert failure["differences"][1]["expected_shape"] is None
+    else:
+        assert failure["unexpected_calls"] == 19
+        assert len(failure["differences"]) == 16 and failure["omitted_differences"] == 3
+    assert all(not m._forward_hooks for m in block.modules())
 
 
 @pytest.mark.parametrize("family", ["Llama", "Gemma", "Qwen3"])

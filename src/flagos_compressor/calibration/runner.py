@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import json
 import logging
 from pathlib import Path
+import time
 from typing import Any
 
 import torch
@@ -14,7 +15,7 @@ from torch import nn
 
 from flagos_compressor.calibration.awq_inputs import AWQCall, AWQReplay
 from flagos_compressor.calibration.awq_safety import (
-    AWQConsumerDiscovery, AWQScalingCheck, AWQScaleTransaction, AWQScalingToleranceError,
+    AWQConsumerDiscovery, AWQScalingCheck, AWQScaleTransaction,
 )
 from flagos_compressor.calibration.inputs import LayerKwargs, samples_with_layer_kwargs
 from flagos_compressor.calibration.mappings import (
@@ -301,7 +302,9 @@ def _run_samples(
     before_forward=None,
     after_forward=None,
 ) -> None:
-    layer.to(device)
+    from .parallel import place_layer
+
+    place_layer(layer, device)
     for index, (args, kwargs) in enumerate(samples):
         moved_args = move_to_device(args, device)
         moved_kwargs = prepare_forward_kwargs(layer, kwargs, device)
@@ -351,7 +354,9 @@ def quantize_layer_gptq(
         else [list(linears)]
     )
     results: dict[str, NativeQuantizedLayer] = {}
-    layer.to(device)
+    from .parallel import place_layer
+
+    place_layer(layer, device)
     for group in groups:
         quantizers = {
             name: GPTQQuantizer(
@@ -449,6 +454,12 @@ def _autoround_loss(
     device: torch.device,
     backward: bool,
 ) -> float:
+    if getattr(layer, "_calibration_execution", None) is not None:
+        from .parallel import batched_loss
+
+        return batched_loss(
+            layer, input_samples, fp_outputs, indices, device=device, backward=backward
+        )
     loss_value = 0.0
     for sample_index in indices:
         args, kwargs = input_samples[sample_index]
@@ -470,12 +481,20 @@ def _autoround_loss(
 
 def _snapshot_autoround_parameters(
     wrappers: dict[str, AutoRoundLinear],
+    *,
+    on_device: bool = False,
 ) -> dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
     return {
         name: (
-            wrapper.value.detach().cpu().clone(),
-            wrapper.min_scale.detach().cpu().clone(),
-            wrapper.max_scale.detach().cpu().clone(),
+            wrapper.value.detach().to(
+                wrapper.value.device if on_device else "cpu", copy=True
+            ),
+            wrapper.min_scale.detach().to(
+                wrapper.min_scale.device if on_device else "cpu", copy=True
+            ),
+            wrapper.max_scale.detach().to(
+                wrapper.max_scale.device if on_device else "cpu", copy=True
+            ),
         )
         for name, wrapper in wrappers.items()
     }
@@ -534,7 +553,9 @@ def quantize_layer_autoround(
         else []
     )
     try:
-        fp_outputs = forward_layer_samples(layer, fp_samples, device=device)
+        fp_outputs = forward_layer_samples(
+            layer, fp_samples, device=device, coverage=coverage
+        )
     finally:
         for handle in handles:
             handle.remove()
@@ -553,7 +574,9 @@ def quantize_layer_autoround(
 
     # Preserve the routed set before AutoRound replaces the Linear modules.
     routed_expert_linears = _routed_expert_linear_names(layer)
-    layer.to(device)
+    from .parallel import place_layer
+
+    place_layer(layer, device)
     original_grad_state = [
         (parameter, parameter.requires_grad) for parameter in layer.parameters()
     ]
@@ -566,6 +589,7 @@ def quantize_layer_autoround(
             bits=settings[name].num_bits,
             group_size=int(settings[name].group_size or -1),
             enable_minmax_tuning=policy.autoround.enable_minmax_tuning,
+            low_memory=policy.autoround.low_memory,
         )
         for name, linear in linears.items()
     }
@@ -592,6 +616,7 @@ def quantize_layer_autoround(
         parameter_groups,
         lr=learning_rate,
         momentum=policy.autoround.momentum,
+        offload_gradients=policy.autoround.low_memory,
     )
     generator = torch.Generator(device="cpu")
     generator.manual_seed(policy.calibration.seed + layer_index)
@@ -603,6 +628,8 @@ def quantize_layer_autoround(
         * policy.autoround.gradient_accumulate_steps,
     )
     last_indices: list[int] = []
+    execution = getattr(layer, "_calibration_execution", None)
+    optimization_started = time.monotonic()
 
     try:
         with torch.enable_grad():
@@ -614,18 +641,49 @@ def quantize_layer_autoround(
                     generator,
                 )
                 last_indices = indices
-                loss_value = _autoround_loss(
-                    layer,
-                    input_samples,
-                    fp_outputs,
-                    indices,
-                    device=device,
-                    backward=True,
-                )
+                while True:
+                    counts_before = {
+                        name: (w.num_forwards, w.num_optimization_rows)
+                        for name, w in wrappers.items()
+                    }
+                    try:
+                        loss_value = _autoround_loss(
+                            layer,
+                            input_samples,
+                            fp_outputs,
+                            indices,
+                            device=device,
+                            backward=True,
+                        )
+                        break
+                    except Exception as error:
+                        from .parallel import is_oom, empty_devices
+
+                        if (
+                            execution is None
+                            or not is_oom(error)
+                            or execution.batch_size <= 1
+                        ):
+                            raise
+                        optimizer.zero_grad(set_to_none=True)
+                        for name, w in wrappers.items():
+                            w.num_forwards, w.num_optimization_rows = counts_before[
+                                name
+                            ]
+                        execution.batch_size = max(1, execution.batch_size // 2)
+                        logger.warning(
+                            "%s iteration %d OOM: retry unchanged samples with microbatch=%d",
+                            layer_name,
+                            iteration + 1,
+                            execution.batch_size,
+                        )
+                    empty_devices(execution)
 
                 if loss_value < best_loss:
                     best_loss = loss_value
-                    best_parameters = _snapshot_autoround_parameters(wrappers)
+                    best_parameters = _snapshot_autoround_parameters(
+                        wrappers, on_device=execution is not None
+                    )
                 remaining = 1.0 - (iteration / policy.autoround.iters)
                 optimizer.param_groups[0]["lr"] = learning_rate * remaining
                 if len(optimizer.param_groups) > 1:
@@ -637,6 +695,19 @@ def quantize_layer_autoround(
                     for wrapper in wrappers.values():
                         wrapper.min_scale.clamp_(0, 1)
                         wrapper.max_scale.clamp_(0, 1)
+                if execution is not None and (
+                    iteration == 0 or (iteration + 1) % 10 == 0
+                ):
+                    logger.info(
+                        "%s AutoRound iteration %d/%d loss=%.8g elapsed=%.1fs microbatch=%d devices=%s",
+                        layer_name,
+                        iteration + 1,
+                        policy.autoround.iters,
+                        loss_value,
+                        time.monotonic() - optimization_started,
+                        execution.batch_size,
+                        execution.devices,
+                    )
 
         # The loss measured inside the loop belongs to the parameters before
         # ``optimizer.step``. Evaluate the final update explicitly so it can be
@@ -652,7 +723,9 @@ def quantize_layer_autoround(
             )
         if final_loss < best_loss:
             best_loss = final_loss
-            best_parameters = _snapshot_autoround_parameters(wrappers)
+            best_parameters = _snapshot_autoround_parameters(
+                wrappers, on_device=execution is not None
+            )
 
         if hasattr(coverage, "optimization_input_rows"):
             coverage.optimization_input_rows = {
@@ -713,6 +786,7 @@ def quantize_layer_autoround(
                     symmetric=True,
                 )
     finally:
+        optimizer.close()
         _restore_submodules(layer, linears)
         for parameter, requires_grad in original_grad_state:
             parameter.requires_grad_(requires_grad)
@@ -743,13 +817,16 @@ def quantize_layer_awq(
             scaling_report.update(state="skipped", reason="no_selected_linears")
         return {}
     settings = _linear_settings(layer_name, layer, linears, policy)
-    layer.to(device)
+    from .parallel import place_layer
+
+    place_layer(layer, device)
     modules = dict(layer.named_modules())
     mappings = infer_awq_mappings(layer, set(linears), mapping_scope=policy.awq.mapping_scope)
     discovery = AWQConsumerDiscovery(layer, mappings)
     routed_selected = _routed_expert_linear_names(layer) & set(linears)
     check_routes = bool(routed_selected)
     scaling_check = AWQScalingCheck(layer, samples, check_expert_routes=check_routes)
+    scaling_check.report["scale_mode"] = policy.awq.scale_mode
     if scaling_report is not None:
         scaling_report.update(scaling_check.report)
         scaling_check.report = scaling_report
@@ -809,16 +886,11 @@ def quantize_layer_awq(
 
     report = scaling_check.report
     report["mapping_scope"] = policy.awq.mapping_scope
-    attempts = ["searched"]
-    if policy.awq.scale_retry == "power_of_two" and mappings:
-        attempts.append("power_of_two")
-        if policy.awq.identity_fallback:
-            attempts.append("identity")
 
-    def verify_scales(strategy):
+    def verify_scales():
         scaled_inputs = inputs.copy()
         with AWQScaleTransaction(layer) as transaction:
-            for mapping in ([] if strategy == "identity" else mappings):
+            for mapping in mappings:
                 if mapping.input_name not in scaled_inputs:
                     continue
                 previous = modules[mapping.previous_name]
@@ -835,6 +907,9 @@ def quantize_layer_awq(
                     duo_scaling=policy.awq.duo_scaling,
                     n_grid=policy.awq.n_grid,
                     max_chunk_memory=policy.awq.max_chunk_memory,
+                    scale_mode=policy.awq.scale_mode,
+                    previous=previous,
+                    execution=getattr(layer, "_calibration_execution", None),
                     linear_schemes=[
                         (
                             settings[name].num_bits,
@@ -844,39 +919,29 @@ def quantize_layer_awq(
                         for name in mapping.quantized_names
                     ],
                 )
-                if strategy == "power_of_two":
-                    scales = apply_awq_scale(previous, balance, scales, power_of_two=True)
-                else:
-                    apply_awq_scale(previous, balance, scales)
+                apply_awq_scale(previous, balance, scales)
                 scaling_check.branch_exclusions.add(mapping.previous_name)
                 scaling_check.report["applied_mappings"] += 1
                 for name in mapping.linear_names:
                     if name in scaled_inputs:
-                        if len(attempts) > 1:
-                            scaled_inputs[name] = scaled_inputs[name].clone()
                         scaled_inputs[name].div_(scales.view(1, -1))
             scaling_check.verify(layer, samples, device)
         return scaled_inputs
 
     try:
-        for strategy in attempts:
-            scaling_check.branch_exclusions.clear()
-            report.update(applied_mappings=0, scale_strategy=strategy)
-            try:
-                inputs = verify_scales(strategy)
-                break
-            except AWQScalingToleranceError:
-                report.setdefault("rejected_scaling", []).append({"strategy": strategy, **report["failure"]})
-                if strategy == attempts[-1]:
-                    raise
+        scaling_check.branch_exclusions.clear()
+        report.update(applied_mappings=0, scale_strategy="searched")
+        inputs = verify_scales()
     except Exception as exc:
         scaling_check.report.update(state="failed", error=str(exc), weights_restored=True)
         raise
 
+    execution = getattr(layer, "_calibration_execution", None)
     if policy.awq.apply_clip:
-        for name, linear in linears.items():
+
+        def clip_linear(name, linear):
             if name not in inputs or should_skip_awq_clip(name):
-                continue
+                return
             maximum = search_awq_clip(
                 linear.weight,
                 inputs[name],
@@ -887,13 +952,17 @@ def quantize_layer_awq(
             )
             apply_awq_clip(linear.weight, maximum)
 
-    results: dict[str, NativeQuantizedLayer] = {}
-    for name, linear in linears.items():
+        if execution is None:
+            for name, linear in linears.items():
+                clip_linear(name, linear)
+        else:
+            execution.map_linears(linears.items(), clip_linear)
+
+    def pack_linear(name, linear):
         if name in missing:
-            results[f"{layer_name}.{name}"] = _rtn_fallback(
+            return _rtn_fallback(
                 linear, settings[name], name, coverage, reason="no_calibration_input"
             )
-            continue
         quantized = pseudo_quantize_awq(
             linear.weight,
             bits=settings[name].num_bits,
@@ -902,7 +971,7 @@ def quantize_layer_awq(
         )
         linear.weight.data.copy_(quantized.weight)
         packed, packing = _pack_awq_result(linear, quantized, settings[name])
-        results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
+        return NativeQuantizedLayer(
             "awq",
             packed,
             packing=packing,
@@ -910,7 +979,12 @@ def quantize_layer_awq(
             group_size=settings[name].group_size,
             symmetric=not _awq_zero_point(settings[name]),
         )
-    return results
+
+    if execution is None:
+        results = {name: pack_linear(name, linear) for name, linear in linears.items()}
+    else:
+        results = execution.map_linears(linears.items(), pack_linear)
+    return {f"{layer_name}.{name}": result for name, result in results.items()}
 
 
 def _write_awq_report(
@@ -935,7 +1009,12 @@ def quantize_model_sequential(
     awq_report_path: str | Path | None = None,
     layer_kwargs: LayerKwargs | None = None,
     report_path: str | Path | None = None,
+    release_finished: bool = False,
+    execution=None,
+    checkpoints=None,
 ) -> dict[str, NativeQuantizedLayer]:
+    if execution is not None and policy.method not in {"awq", "autoround"}:
+        raise ValueError("Parallel calibration currently supports AWQ and AutoRound")
     awq_layers: list[dict[str, Any]] = []
     samples = first_layer_samples
     fp_samples = first_layer_samples
@@ -947,7 +1026,26 @@ def quantize_model_sequential(
         if report_path is not None
         else None
     )
+    completed_layers = 0
+    if checkpoints is not None:
+        restored = checkpoints.restore(layers)
+        if restored is not None:
+            completed_layers = restored["completed_layers"]
+            all_results = restored["results"]
+            samples, fp_samples = restored["samples"], restored["fp_samples"]
+            awq_layers = restored["awq_layers"]
+            if reporter is not None:
+                reporter.data = restored["report"]
+                reporter.data["state"] = "running"
+                reporter.save()
+            logger.info(
+                "Resumed calibration after %d committed layers", completed_layers
+            )
     for layer_index, (layer_name, layer) in enumerate(layers, start=1):
+        if layer_index <= completed_layers:
+            continue
+        if execution is not None:
+            execution.place(layer, device)
         if layer_kwargs is not None:
             samples = samples_with_layer_kwargs(samples, layer_kwargs[layer_name])
             if policy.method == "autoround":
@@ -1009,6 +1107,33 @@ def quantize_model_sequential(
             if policy.method != "autoround":
                 samples = forward_layer_samples(layer, samples, device=device)
         layer.cpu()
+        if checkpoints is not None:
+            checkpoints.save(
+                layer_name,
+                layer,
+                results,
+                samples,
+                fp_samples,
+                reporter.data if reporter is not None else None,
+                awq_layers,
+            )
+            logger.info(
+                "%s checkpoint committed (%d/%d layers)",
+                layer_name,
+                layer_index,
+                len(layers),
+            )
+        if release_finished:
+            from flagos_compressor.calibration.memory import (
+                release_finished_weights,
+                reclaim_host_memory,
+            )
+
+            released = release_finished_weights(layer_name, layer, results)
+            reclaim_host_memory()
+            logger.info(
+                "%s discarded finished floating weights: %d bytes", layer_name, released
+            )
         _empty_device_cache(device)
     if policy.method == "awq":
         _write_awq_report(awq_report_path, awq_layers, "complete")

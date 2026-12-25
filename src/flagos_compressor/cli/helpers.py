@@ -489,9 +489,8 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
             "apply_clip",
             "n_grid",
             "max_chunk_memory",
-            "scale_retry",
-            "identity_fallback",
             "mapping_scope",
+            "scale_mode",
         },
     )
 
@@ -505,11 +504,10 @@ def _build_awq_policy(args, recipe: dict) -> AWQPolicy:
         duo_scaling=bool(value("awq_duo_scaling", "duo_scaling", True)),
         apply_clip=bool(value("awq_apply_clip", "apply_clip", True)),
         n_grid=int(value("awq_n_grid", "n_grid", 20)),
+        scale_mode=str(value("awq_scale_mode", "scale_mode", "continuous")),
         max_chunk_memory=int(
             value("awq_max_chunk_memory", "max_chunk_memory", 1024 * 1024 * 1024)
         ),
-        scale_retry=str(value("awq_scale_retry", "scale_retry", "none")),
-        identity_fallback=value("awq_identity_fallback", "identity_fallback", False),
         mapping_scope=str(value("awq_mapping_scope", "mapping_scope", "all")),
     )
 
@@ -531,6 +529,7 @@ def _build_autoround_policy(
             "momentum",
             "enable_minmax_tuning",
             "enable_quantized_input",
+            "low_memory",
             "official_config",
         },
     )
@@ -556,9 +555,7 @@ def _build_autoround_policy(
         iters=int(value("autoround_iters", "iters", 200)),
         lr=float(learning_rate) if learning_rate is not None else None,
         minmax_lr=(
-            float(minmax_learning_rate)
-            if minmax_learning_rate is not None
-            else None
+            float(minmax_learning_rate) if minmax_learning_rate is not None else None
         ),
         batch_size=int(value("autoround_batch_size", "batch_size", 8)),
         gradient_accumulate_steps=int(
@@ -569,6 +566,7 @@ def _build_autoround_policy(
             )
         ),
         momentum=float(value("autoround_momentum", "momentum", 0.0)),
+        low_memory=bool(value("autoround_low_memory", "low_memory", False)),
         enable_minmax_tuning=bool(
             value(
                 "autoround_minmax_tuning",
