@@ -20,7 +20,7 @@ from torch import nn
 from flagos_compressor.core.dtypes import dtype_name
 
 from .modeling import move_to_device, prepare_forward_kwargs
-from .moe import LinearExperts2D
+from .mappings import _is_native_expert_container
 
 
 def _input_tensor(args, kwargs):
@@ -184,6 +184,19 @@ def _state_leaves(value, path, seen=None):
             yield from _state_leaves(item, f"{path}.{key}", seen)
 
 
+def _route_indices(args, kwargs):
+    """Extract route IDs only from the expert-container call signature."""
+    for key in ("top_k_index", "indices", "expert_indices"):
+        value = kwargs.get(key)
+        if isinstance(value, torch.Tensor) and not value.is_floating_point():
+            return value
+    if len(args) > 1:
+        value = args[1]
+        if isinstance(value, torch.Tensor) and not value.is_floating_point():
+            return value
+    return None
+
+
 def _checked_outputs(output, kwargs):
     values = dict(_tensor_leaves(output))
     for name in ("shared", "past_key_value", "past_key_values"):
@@ -227,6 +240,9 @@ class AWQScalingCheck:
         self.references = {}
         self.check_expert_routes = check_expert_routes
         self.expert_routes = {}
+        self.route_modules = set()
+        self.route_unverified_reasons = set()
+        self.route_counts = defaultdict(int)
         self.branches_captured = False
         self.branch_references = {}
         self.branch_exclusions = set()
@@ -243,13 +259,16 @@ class AWQScalingCheck:
                            "float16": {"relative_rms": 0.002, "absolute_over_rms": 0.02, "relative_elementwise": 0.002},
                            "float32": {"relative_rms": 1e-5, "absolute_over_rms": 1e-4, "relative_elementwise": 1e-5}},
                        "elementwise_bound": "abs(error) <= atol * reference_rms + rtol * abs(reference)",
-                       "mappings": [], "applied_mappings": 0}
+                       "mappings": [], "applied_mappings": 0,
+                       "checked_route_calls": 0,
+                       "routing_verified": False if check_expert_routes else None}
 
     def begin_sample(self, index):
         self.current_index = index
         self.branch_values = {}
         self.branch_shapes = {}
         self.branch_counts.clear()
+        self.route_counts.clear()
 
     @contextmanager
     def capture_branches(self, layer):
@@ -259,10 +278,16 @@ class AWQScalingCheck:
             index = self.current_index
             if index not in self.indices:
                 return
-            ids = args[1] if len(args) > 1 else kwargs["top_k_index"]
-            key = (index, name, self.branch_counts[name])
-            self.branch_counts[name] += 1
+            ids = _route_indices(args, kwargs)
+            if ids is None:
+                self.route_unverified_reasons.add(
+                    f"{name}: route indices were not present in the call")
+                return
+            call = self.route_counts[name]
+            key = (index, name, call)
+            self.route_counts[name] += 1
             if index in self.references:
+                self.report["checked_route_calls"] += 1
                 if key not in self.expert_routes or not torch.equal(
                     ids.cpu(), self.expert_routes[key]
                 ):
@@ -284,7 +309,8 @@ class AWQScalingCheck:
                 self.branch_values[path] = flat[::step].to("cpu", copy=True)
         try:
             for name, module in layer.named_modules():
-                if self.check_expert_routes and isinstance(module, LinearExperts2D):
+                if self.check_expert_routes and _is_native_expert_container(module):
+                    self.route_modules.add(name)
                     handles.append(module.register_forward_pre_hook(
                         lambda _m, args, kwargs, name=name: observe_routes(name, args, kwargs),
                         with_kwargs=True))
@@ -361,6 +387,19 @@ class AWQScalingCheck:
         try:
             with self.capture_branches(layer) if self.branches_captured else nullcontext():
                 self._verify_samples(layer, samples, device)
+            if self.check_expert_routes:
+                if not self.route_modules:
+                    self.route_unverified_reasons.add(
+                        "no observable expert route container was found")
+                elif not self.expert_routes:
+                    self.route_unverified_reasons.add(
+                        "observable expert containers did not execute a routed call")
+                if self.route_unverified_reasons:
+                    self.report["routing_verified"] = False
+                    self.report["routing_unverified_reason"] = "; ".join(
+                        sorted(self.route_unverified_reasons))
+                else:
+                    self.report["routing_verified"] = True
             self.report["state"] = "passed"
         except Exception as exc:
             self.report.update(state="failed", error=str(exc))

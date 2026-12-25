@@ -18,7 +18,7 @@ from flagos_compressor.calibration.awq_safety import (
 )
 from flagos_compressor.calibration.inputs import LayerKwargs, samples_with_layer_kwargs
 from flagos_compressor.calibration.mappings import (
-    gptq_sequential_groups,
+    _routed_expert_owners, gptq_sequential_groups,
     infer_awq_mappings,
 )
 from flagos_compressor.calibration.modeling import (
@@ -107,26 +107,7 @@ def _validate_fused_moe_selection(
 
 def _routed_expert_linear_names(layer: nn.Module) -> set[str]:
     """Return native and linearized routed projections, excluding shared experts."""
-    from flagos_compressor.calibration.moe import LinearExperts2D
-
-    names = {
-        name
-        for name, module in layer.named_modules()
-        if name
-        and isinstance(module, nn.Linear)
-        and "moe.routed" in classify_weight(f"{name}.weight")[1]
-    }
-    # Also retain ownership-based discovery for linearized banks with custom
-    # paths that do not carry the conventional ``experts`` name.
-    for root, module in layer.named_modules():
-        if not isinstance(module, LinearExperts2D):
-            continue
-        names.update(
-            f"{root}.{name}" if root else name
-            for name, child in module.named_modules()
-            if name and isinstance(child, nn.Linear)
-        )
-    return names
+    return set(_routed_expert_owners(layer))
 
 
 def _require_routed_expert_coverage(
@@ -766,7 +747,8 @@ def quantize_layer_awq(
     modules = dict(layer.named_modules())
     mappings = infer_awq_mappings(layer, set(linears), mapping_scope=policy.awq.mapping_scope)
     discovery = AWQConsumerDiscovery(layer, mappings)
-    check_routes = policy.awq.mapping_scope == "expert_local" or policy.awq.scale_retry != "none"
+    routed_selected = _routed_expert_linear_names(layer) & set(linears)
+    check_routes = bool(routed_selected)
     scaling_check = AWQScalingCheck(layer, samples, check_expert_routes=check_routes)
     if scaling_report is not None:
         scaling_report.update(scaling_check.report)

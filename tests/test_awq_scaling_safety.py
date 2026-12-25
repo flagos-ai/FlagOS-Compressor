@@ -109,6 +109,29 @@ def test_expert_local_mappings_keep_shared_and_routed_pairs_and_dense_layers():
     assert infer_awq_mappings(dense, selected, mapping_scope="expert_local") == infer_awq_mappings(dense, selected)
 
 
+def test_expert_local_mappings_use_custom_container_ownership():
+    class LocalExperts(nn.ModuleList):
+        def forward(self, inputs, indices, weights):
+            return inputs
+
+    block = BranchedBlock()
+    block.mlp = nn.Module()
+    block.mlp.local_experts = LocalExperts()
+    expert = nn.Module()
+    expert.up_proj = nn.Linear(8, 8)
+    expert.down_proj = nn.Linear(8, 8)
+    block.mlp.local_experts.append(expert)
+    block.post_attention_layernorm = nn.LayerNorm(8)
+    block.mlp.router = nn.Linear(8, 1)
+    selected = {name for name, child in block.named_modules() if isinstance(child, nn.Linear)}
+
+    mappings = infer_awq_mappings(block, selected, mapping_scope="expert_local")
+
+    assert [(item.previous_name, item.linear_names) for item in mappings] == [
+        ("mlp.local_experts.0.up_proj", ("mlp.local_experts.0.down_proj",)),
+    ]
+
+
 def test_power_of_two_retry_preserves_unrepresentable_offset_norm_channels():
     class Qwen3_5RMSNorm(nn.Module):
         def __init__(self):
@@ -172,6 +195,52 @@ def test_route_change_with_same_expert_counts_stops_verification():
     with pytest.raises(RuntimeError, match="expert routing changed"):
         check.verify(layer, samples, device)
     assert "failure" not in check.report
+
+
+def test_native_expert_route_indices_are_checked():
+    from flagos_compressor.calibration.runner import _run_samples
+
+    class Expert(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.up_proj = nn.Linear(4, 4, bias=False)
+            self.down_proj = nn.Linear(4, 4, bias=False)
+
+        def forward(self, inputs):
+            return self.down_proj(self.up_proj(inputs))
+
+    class NativeExperts(nn.ModuleList):
+        def forward(self, inputs, indices, weights):
+            return self[0](inputs) * weights[..., :1]
+
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.experts = NativeExperts([Expert(), Expert()])
+            self.ids = torch.tensor([[0], [1]])
+
+        def forward(self, inputs):
+            return self.experts(inputs, self.ids, torch.ones_like(self.ids, dtype=inputs.dtype))
+
+    layer = RoutedBlock()
+    samples = [((torch.ones(2, 4),), {})]
+    check = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with check.capture_branches(layer):
+        _run_samples(layer, samples, torch.device("cpu"),
+                     before_forward=check.begin_sample, after_forward=check.observe)
+    check.verify(layer, samples, torch.device("cpu"))
+
+    assert check.report["routing_verified"] is True
+    assert check.report["checked_route_calls"] == 1
+
+    changed = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with changed.capture_branches(layer):
+        _run_samples(layer, samples, torch.device("cpu"),
+                     before_forward=changed.begin_sample, after_forward=changed.observe)
+    layer.ids = layer.ids.flip(0)
+    with pytest.raises(RuntimeError, match="expert routing changed"):
+        changed.verify(layer, samples, torch.device("cpu"))
+    assert changed.report["checked_route_calls"] == 1
 
 
 @pytest.mark.parametrize("mode", ["clone"])
