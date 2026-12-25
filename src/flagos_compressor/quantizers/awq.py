@@ -12,8 +12,8 @@ import torch
 from torch import nn
 
 from flagos_compressor.quantizers.w8a8 import (
+    fake_quantize_channel_int8,
     fake_quantize_input,
-    quantize_channel_int8,
     quantized_linear_inputs,
 )
 
@@ -185,8 +185,7 @@ def search_awq_scale(
                 # fake quantization, while retaining FP32 scale statistics.
                 scaled = (linear.weight.data * scale_view).to(linear.weight.dtype)
                 if channel_scale_dtype is not None:
-                    codes, step = quantize_channel_int8(scaled, channel_scale_dtype)
-                    linear.weight.copy_(codes.float() * step.float())
+                    linear.weight.copy_(fake_quantize_channel_int8(scaled, channel_scale_dtype))
                 else:
                     rounded = pseudo_quantize_awq(
                         scaled,
@@ -237,8 +236,7 @@ def search_w8a8_clip(
         minimum_error = torch.full_like(maximum, torch.inf, dtype=torch.float32)
         for index in range(max(1, n_grid // 2)):
             limit = maximum * (1 - index / n_grid)
-            codes, step = quantize_channel_int8(current.clamp(-limit, limit), scale_dtype)
-            rounded = (codes.float() * step.float()).to(weight.dtype)
+            rounded = fake_quantize_channel_int8(current.clamp(-limit, limit), scale_dtype)
             output = rounded_inputs.matmul(rounded.T)
             error = (output.float() - reference).square().mean(dim=0).view(-1, 1)
             better = error < minimum_error

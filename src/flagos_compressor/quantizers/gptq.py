@@ -15,7 +15,7 @@ import os
 
 import torch
 
-from flagos_compressor.quantizers.w8a8 import channel_int8_scales
+from flagos_compressor.quantizers.w8a8 import NonFiniteError, channel_int8_scales_from_maximum
 
 
 @dataclass(frozen=True)
@@ -280,6 +280,9 @@ class GPTQQuantizer:
             )
 
         weight = self.weight.detach().float().clone()
+        # Check before zeroing dead columns, including when called without the runner.
+        if channelwise and not torch.isfinite(weight).all():
+            raise NonFiniteError("non-finite weights")
         hessian = self.hessian.clone()
         dead = torch.diag(hessian) == 0
         hessian[dead, dead] = 1
@@ -292,7 +295,8 @@ class GPTQQuantizer:
         if channelwise:
             if self.bits != 8 or not self.symmetric:
                 raise ValueError("Channel INT8 export requires symmetric 8-bit full-row scales")
-            channel_scale = channel_int8_scales(weight, scale_dtype)
+            maximum = weight.abs().amax(dim=1, keepdim=True)
+            channel_scale = channel_int8_scales_from_maximum(maximum, scale_dtype)
             scale_parts.append(channel_scale)
             zero_parts.append(torch.zeros_like(channel_scale))
             channel_scale = channel_scale.float().flatten()
@@ -319,8 +323,9 @@ class GPTQQuantizer:
         hessian[diagonal, diagonal] += damp
         hessian_inverse = _inverse_hessian_factor(hessian)
 
-        output_dtype = torch.int8 if channel_scale is not None else weight.dtype
-        quantized = torch.empty_like(weight, dtype=output_dtype)
+        # Each block is cloned before processing. Reuse its input storage for
+        # floating codes so feedback can be checked once, before the INT8 cast.
+        quantized = weight if channel_scale is not None else torch.empty_like(weight)
         current_params: tuple[torch.Tensor, torch.Tensor] | None = None
         for block_start in range(0, self.columns, block_size):
             block_end = min(block_start + block_size, self.columns)
@@ -336,9 +341,9 @@ class GPTQQuantizer:
                 divisor = block_inverse[offset, offset]
 
                 if channel_scale is not None:
-                    code = torch.round(column / channel_scale).clamp(-128, 127).to(torch.int8)
+                    code = torch.round(column / channel_scale)
                     quantized[:, column_index] = code
-                    qcolumn = code.float() * channel_scale
+                    qcolumn = code.clamp(-128, 127) * channel_scale
                 else:
                     if static_groups:
                         original_index = int(permutation[column_index]) if desc_act else column_index
@@ -366,6 +371,11 @@ class GPTQQuantizer:
             weight[:, block_end:] -= block_error.matmul(
                 hessian_inverse[block_start:block_end, block_end:]
             )
+
+        if channel_scale is not None:
+            if not torch.isfinite(quantized).all():
+                raise NonFiniteError("non-finite GPTQ codes")
+            quantized = quantized.clamp_(-128, 127).to(torch.int8)
 
         if static_groups and desc_act:
             g_idx = permutation.to(torch.int32) // group_size

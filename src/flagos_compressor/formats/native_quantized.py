@@ -20,6 +20,7 @@ from flagos_compressor.core.profile import TensorInfo
 from flagos_compressor.formats.compressed_tensors import CompressedTensorsW8A8ChannelwiseFormat
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 from flagos_compressor.packing.autogptq import AutoGPTQPacked
+from flagos_compressor.quantizers.w8a8 import valid_channel_scales
 
 
 def _quantized_tensors(
@@ -29,6 +30,8 @@ def _quantized_tensors(
     for prefix, result in quantized.items():
         packed = result.packed
         if isinstance(packed, W8A8ChannelWeights):
+            if not valid_channel_scales(packed.weight_scale):
+                raise ValueError(f"{prefix}.weight_scale must be finite and strictly positive")
             artifact = CompressedTensorsW8A8ChannelwiseFormat.from_quantized(
                 f"{prefix}.weight", packed.weight, packed.weight_scale
             )

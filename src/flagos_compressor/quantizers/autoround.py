@@ -13,7 +13,11 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from flagos_compressor.quantizers.w8a8 import fake_quantize_input, round_ste
+from flagos_compressor.quantizers.w8a8 import (
+    channel_int8_scales_from_maximum,
+    fake_quantize_input,
+    round_ste,
+)
 
 
 @dataclass(frozen=True)
@@ -144,10 +148,7 @@ class AutoRoundLinear(nn.Module):
             -self.weight_min * self.min_scale.clamp(0, 1),
             self.weight_max * self.max_scale.clamp(0, 1),
         )
-        scales = torch.where(maximum > 0, maximum / 127, 1.0)
-        scales = scales.to(self.channel_scale_dtype).clamp_min(
-            torch.finfo(self.channel_scale_dtype).tiny
-        )
+        scales = channel_int8_scales_from_maximum(maximum, self.channel_scale_dtype)
         weight = self.linear.weight
         codes = round_ste(weight.float() / scales.float() + self.value).clamp(-128, 127)
         return codes, scales

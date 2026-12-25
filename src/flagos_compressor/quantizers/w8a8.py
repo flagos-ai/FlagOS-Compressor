@@ -7,10 +7,25 @@ import torch
 from torch import nn
 
 
+class NonFiniteError(ValueError):
+    """A weight or quantization code is non-finite before integer conversion."""
+
+
+def valid_channel_scales(scales: torch.Tensor) -> bool:
+    return scales.is_floating_point() and bool((torch.isfinite(scales) & (scales > 0)).all())
+
+
+def channel_int8_scales_from_maximum(maximum: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    # Only a genuinely zero channel may substitute a unit scale.
+    scales = torch.where(maximum == 0, 1.0, maximum / 127).to(dtype)
+    return scales.clamp_min(torch.finfo(dtype).tiny)
+
+
 def channel_int8_scales(weight: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
     maximum = weight.float().abs().amax(dim=1, keepdim=True)
-    scales = torch.where(maximum > 0, maximum / 127, 1.0).to(dtype)
-    return scales.clamp_min(torch.finfo(dtype).tiny)
+    if not torch.isfinite(maximum).all():
+        raise NonFiniteError("non-finite weights")
+    return channel_int8_scales_from_maximum(maximum, dtype)
 
 
 def quantize_channel_int8(
@@ -19,6 +34,13 @@ def quantize_channel_int8(
     scales = channel_int8_scales(weight, scale_dtype)
     codes = (weight.float() / scales.float()).round().clamp(-128, 127)
     return codes.to(torch.int8), scales
+
+
+def fake_quantize_channel_int8(weight: torch.Tensor, scale_dtype: torch.dtype) -> torch.Tensor:
+    """Score AWQ trials in floating point without a device sync or INT8 cast per trial."""
+    values = weight.float()
+    step = channel_int8_scales_from_maximum(values.abs().amax(dim=1, keepdim=True), scale_dtype).float()
+    return ((values / step).round().clamp(-128, 127) * step).to(weight.dtype)
 
 
 def round_ste(value: torch.Tensor) -> torch.Tensor:
