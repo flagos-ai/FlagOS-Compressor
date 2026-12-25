@@ -419,6 +419,7 @@ def quantize_layer_gptq(
     layer.to(device)
     if policy.is_w8a8:
         _validate_finite_weights(layer_name, linears)
+    quantized_linears: list[nn.Linear] = []
     for group in groups:
         quantizers = {
             name: GPTQQuantizer(
@@ -437,7 +438,9 @@ def quantize_layer_gptq(
             for name in group
         ]
         try:
-            _run_samples(layer, samples, device)
+            # Only earlier groups should contribute A8 error to this group's Hessian.
+            with quantized_linear_inputs(quantized_linears) if quantized_linears else nullcontext():
+                _run_samples(layer, samples, device)
         finally:
             for handle in handles:
                 handle.remove()
@@ -497,6 +500,8 @@ def quantize_layer_gptq(
                 num_bits=settings[name].num_bits,
                 group_size=settings[name].group_size,
             )
+        if policy.is_w8a8:
+            quantized_linears.extend(linears[name] for name in group)
     return results
 
 
@@ -1126,7 +1131,7 @@ def quantize_model_sequential(
             else:
                 raise ValueError(f"Sequential runner does not support {policy.method}")
             all_results.update(results)
-            if policy.method == "awq" and policy.is_w8a8:
+            if policy.method in {"gptq", "awq"} and policy.is_w8a8:
                 linears = selected_linears(layer_name, layer, policy)
                 with quantized_linear_inputs(linears.values()):
                     samples = forward_layer_samples(layer, samples, device=device)
