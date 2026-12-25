@@ -2,6 +2,7 @@ import json
 import multiprocessing as mp
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -240,6 +241,27 @@ def test_strict_backend_cli_rejects_mismatched_single_device(tmp_path, backend, 
             "--device", device,
             "--strict-backend",
         ])
+
+
+@pytest.mark.parametrize("backend,device", [("cuda", "cpu"), ("cpu", "cuda:0")])
+def test_calibration_entry_rejects_mismatched_device_before_backend(
+    monkeypatch, backend, device
+):
+    """Calibration must share the same explicit backend/device validation."""
+    import flagos_compressor.cli.quantize as quantize_cli
+
+    monkeypatch.setattr(
+        quantize_cli,
+        "build_backend",
+        lambda *args, **kwargs: pytest.fail("backend construction must not run"),
+    )
+    args = SimpleNamespace(
+        backend=backend,
+        device=device,
+        fallback_policy="error",
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        quantize_cli._run_calibrated(args, object())
 
 
 def abrupt_worker(*args):

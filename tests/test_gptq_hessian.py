@@ -20,6 +20,27 @@ def test_triton_cholesky_partial_tile(monkeypatch):
     torch.testing.assert_close(factor @ factor.T, matrix)
 
 
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or not torch.version.hip,
+    reason="requires a HIP accelerator",
+)
+def test_triton_cholesky_multiple_tiles_and_tail(monkeypatch):
+    monkeypatch.setenv("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "triton")
+    generator = torch.Generator(device="cuda").manual_seed(97)
+    inputs = torch.randn(97, 128, generator=generator, device="cuda")
+    matrix = inputs @ inputs.T / inputs.shape[1]
+    matrix.diagonal().add_(0.01 * matrix.diagonal().mean())
+    original = matrix.clone()
+
+    factor = cholesky_lower(matrix)
+
+    residual = (factor @ factor.T - matrix).norm() / matrix.norm()
+    assert residual.item() < 1e-4
+    assert torch.count_nonzero(factor.triu(1)) == 0
+    assert torch.all(factor.diagonal() > 0)
+    torch.testing.assert_close(matrix, original, rtol=0, atol=0)
+
+
 def test_unknown_cholesky_implementation(monkeypatch):
     monkeypatch.setenv("FLAGOS_COMPRESSOR_CHOLESKY_IMPL", "typo")
     with pytest.raises(ValueError, match="Unknown Cholesky implementation"):
