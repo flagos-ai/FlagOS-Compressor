@@ -96,10 +96,10 @@ The method determines the default format and restricts compatible formats:
 |--------|--------|
 | `mse` | `compressed-tensors` |
 | `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
-| `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
+| `awq` | Native `awq` for W4A16/W8A16, GPTQ-compatible `gptq` for W8A16 or selector-local W4A16/W8A16, `compressed-tensors` for W8A8 |
 | `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound A16 currently support weight-only A16 and require group strategy. FlagOS-Compressor supports group AWQ with zero points at both weight widths.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound A16 currently support weight-only A16 and require group strategy. Native AWQ GEMM uses group strategy and zero points at both weight widths.
 
 ### Calibration options
 
@@ -145,10 +145,18 @@ Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`
 and `awq.mapping_scope`. The layer report records the chosen scale strategy and
 the sample and output that exceeded tolerance on each rejected attempt.
 
-AWQ requires group strategy and A16 activations. Native GEMM packing requires
-an explicit zero-point tensor, which the current W8 calibration path omits. Selector-local GPTQ-compatible exports support
-W4/W8; W8 is symmetric. Set `--no-awq-zero-point` when the target loader also
-requires symmetric W4. Check support for per-module overrides in that runtime.
+AWQ uses three output paths:
+
+- Native AWQ GEMM exports W4A16/W8A16 with group strategy and A16 activations.
+  Native GEMM packing requires `awq.zero_point: true` for both weight widths.
+- GPTQ-compatible AWQ exports use A16 activations and group strategy. Global
+  W8A16 and selector-local W4A16/W8A16 are supported; W8 is symmetric. For
+  GPTQ-compatible W4 exports, set `--no-awq-zero-point` when the target loader
+  also requires symmetric W4.
+- AWQ W8A8 uses channel strategy, A8 activations, and `compressed-tensors`.
+  Omit `--group-size` and set `awq.zero_point: false`.
+
+Check support for per-module overrides in the target runtime.
 
 ### AutoRound options
 

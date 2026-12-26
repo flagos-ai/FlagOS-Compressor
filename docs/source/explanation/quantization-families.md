@@ -43,14 +43,18 @@ GPTQ W8A8 uses symmetric per-channel INT8 weights and dynamic per-token INT8 act
 
 AWQ is a calibrated method that searches activation-aware scaling candidates and can apply output-MSE clipping.
 
-The current policy requires:
+The current policy supports three output paths:
 
-- 4-bit or 8-bit weights (W4A16 or W8A16)
-- A16 activations
-- group strategy
-- `awq.zero_point: true` for native AWQ GEMM export
+- Native AWQ GEMM exports W4A16/W8A16 with A16 activations and group strategy.
+  Native GEMM stores group zero points in `qzeros` and requires
+  `awq.zero_point: true` for both weight widths.
+- GPTQ-compatible AWQ exports use A16 activations and group strategy. Global
+  W8A16 and selector-local W4A16/W8A16 are supported; W8 uses symmetric weights.
+- AWQ W8A8 uses A8 activations, channel strategy, and `compressed-tensors`.
+  It uses symmetric per-channel INT8 weights and dynamic per-token INT8
+  activations, and requires `awq.zero_point: false`.
 
-The defaults include duo scaling, output clipping, a 20-point search grid, and a 1 GiB maximum chunk-memory setting. Native W4 GEMM stores group zero points in `qzeros`. The current calibration runner produces symmetric W8 weights without an explicit zero-point tensor, which the native GEMM packer requires. Use GPTQ-compatible packing for calibrated W8A16.
+The defaults include duo scaling, output clipping, a 20-point search grid, and a 1 GiB maximum chunk-memory setting.
 
 ## AutoRound
 
@@ -72,7 +76,7 @@ The implementation enforces this mapping:
 |--------|---------------|
 | MSE | `compressed-tensors` |
 | GPTQ | `gptq` for A16 or `compressed-tensors` for W8A8 |
-| AWQ | `awq` by default, `gptq` for W8A16 or per-selector rules |
+| AWQ | Native `awq` for W4A16/W8A16, GPTQ-compatible `gptq` for W8A16 or selector-local W4A16/W8A16, `compressed-tensors` for W8A8 |
 | AutoRound | `gptq` for A16 or `compressed-tensors` for W8A8, with AutoRound provenance |
 
 The format is inferred from the method when omitted. An incompatible explicit format is rejected.

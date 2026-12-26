@@ -72,8 +72,10 @@ The method and format must agree:
 |--------|-----------------|
 | `mse` | `compressed-tensors` |
 | `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
-| `awq` | `awq` by default, `gptq` for W8A16 or per-selector rules |
+| `awq` | Native `awq` for W4A16/W8A16, GPTQ-compatible `gptq` for W8A16 or selector-local W4A16/W8A16, `compressed-tensors` for W8A8 |
 | `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
+
+Native AWQ GEMM uses A16 activations, group strategy, and `awq.zero_point: true` for W4A16/W8A16. GPTQ-compatible AWQ uses A16 activations and group strategy; W8A16 weights are symmetric. AWQ W8A8 uses A8 activations, channel strategy, no `group_size`, and `awq.zero_point: false`.
 
 ## Selector fields
 
