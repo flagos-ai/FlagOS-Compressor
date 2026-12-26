@@ -13,6 +13,8 @@ import torch
 from torch import nn
 
 from flagos_compressor.calibration.runner import NativeQuantizedLayer, W8A8ChannelWeights
+from flagos_compressor.core.dtypes import dtype_name
+from flagos_compressor.core.model_dtype import infer_model_dtype
 from flagos_compressor.core.plan import ExecutionPlan, FormatSpec
 from flagos_compressor.core.planner import compressed_tensors_format
 from flagos_compressor.core.policy import CalibrationPolicy, QuantizationPolicy
@@ -300,7 +302,14 @@ def save_w8a8(
             plan.add_action(info, input_format=FormatSpec(dtype), output_format=fmt)
         else:
             plan.kept_tensors.append(info)
-    write_compressed_tensors_metadata(output, plan, architecture=type(model).__name__)
+    model_dtype, dtype_path = infer_model_dtype(model)
+    write_compressed_tensors_metadata(
+        output,
+        plan,
+        architecture=type(model).__name__,
+        model_dtype=dtype_name(model_dtype),
+        dtype_path=dtype_path,
+    )
     state = _state_for_export(model, quantized)
     split = _write_state_dict_shards(checkpoint, state, output, "model{suffix}.safetensors", "5GB")
     # The index counts serialized tensors, including both names of a tied weight.

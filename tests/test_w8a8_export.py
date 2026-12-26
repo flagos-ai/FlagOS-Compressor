@@ -11,7 +11,16 @@ from safetensors.torch import load_file, save_file
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 
+from flagos_compressor.calibration.runner import quantize_layer_gptq
 from flagos_compressor.cli.main import main
+from flagos_compressor.core.executor import (
+    _set_compressed_tensors_dtype,
+    write_compressed_tensors_metadata,
+)
+from flagos_compressor.core.model_dtype import infer_model_dtype
+from flagos_compressor.core.plan import ExecutionPlan, FormatSpec
+from flagos_compressor.core.policy import QuantizationPolicy
+from flagos_compressor.core.profile import TensorInfo
 from flagos_compressor.core.validation import validate_artifact
 from flagos_compressor.formats import native_quantized
 from flagos_compressor.quantizers.w8a8 import quantize_channel_int8
@@ -81,6 +90,209 @@ def test_w8a8_export_excludes_calibration_data(
     assert report["calibration_blocks"] == 1
     validation = validate_artifact(output)
     assert validation["valid"], validation["errors"]
+
+
+@pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
+def test_w8a8_export_preserves_fp32_model_dtype(tmp_path, llama_source, method):
+    output = tmp_path / "output"
+    _quantize(llama_source, output, method, ["sample"])
+    config = json.loads((output / "config.json").read_text())
+    assert config["dtype"] == config["torch_dtype"] == "float32"
+    checkpoint = load_file(output / "model.safetensors")
+    assert checkpoint["model.embed_tokens.weight"].dtype == torch.float32
+    assert checkpoint["model.layers.0.self_attn.q_proj.weight"].dtype == torch.int8
+
+
+def test_w8a8_export_keeps_fp32_exception_under_bfloat16_default(tmp_path):
+    config = LlamaConfig(
+        hidden_size=16,
+        intermediate_size=33,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        vocab_size=32,
+    )
+    config.dtype = torch.bfloat16
+    model = LlamaForCausalLM(config).bfloat16().eval()
+    model.model.layers[0].mlp.special_fp32 = torch.nn.Parameter(
+        torch.tensor([1.0003, -0.01003], dtype=torch.float32)
+    )
+    source = tmp_path / "source"
+    output = tmp_path / "output"
+    model.save_pretrained(source)
+    policy = QuantizationPolicy(
+        method="gptq",
+        num_bits=8,
+        activation_num_bits=8,
+        strategy="channel",
+        include_names=(r"down_proj\.weight$",),
+    )
+    result = quantize_layer_gptq(
+        "model.layers.0.mlp",
+        model.model.layers[0].mlp,
+        [((torch.randn(1, 8, 16).bfloat16(),), {})],
+        policy,
+        device=torch.device("cpu"),
+    )
+    checkpoint = native_quantized.prepare_w8a8_output(source, output)
+    native_quantized.save_w8a8(
+        checkpoint, output, model, result, policy, calibration_blocks=1
+    )
+    config = json.loads((output / "config.json").read_text(encoding="utf-8"))
+    assert config["dtype"] == config["torch_dtype"] == "bfloat16"
+    exported = load_file(output / "model.safetensors")
+    assert exported["model.layers.0.mlp.special_fp32"].dtype == torch.float32
+    assert exported["model.embed_tokens.weight"].dtype == torch.bfloat16
+
+
+def test_dtype_inference_uses_loaded_config_for_mixed_parameters():
+    class Config:
+        dtype = torch.bfloat16
+
+        def get_text_config(self, decoder=True):
+            return self
+
+    model = torch.nn.Module()
+    model.config = Config()
+    model.main = torch.nn.Parameter(torch.zeros(8, dtype=torch.bfloat16))
+    model.special = torch.nn.Parameter(torch.zeros(2, dtype=torch.float32))
+    dtype, path = infer_model_dtype(model)
+    assert dtype == torch.bfloat16 and path == ()
+
+
+def test_dtype_inference_treats_declared_dtype_as_model_default():
+    class Config:
+        dtype = torch.float32
+
+    model = torch.nn.Module()
+    model.config = Config()
+    model.main = torch.nn.Parameter(torch.zeros(8, dtype=torch.bfloat16))
+    dtype, path = infer_model_dtype(model)
+    assert dtype == torch.float32 and path == ()
+
+
+def test_dtype_inference_falls_back_to_parameters_without_model_fields():
+    class Config:
+        pass
+
+    model = torch.nn.Module()
+    model.config = Config()
+    model.main = torch.nn.Parameter(torch.zeros(8, dtype=torch.float16))
+    model.special = torch.nn.Parameter(torch.zeros(2, dtype=torch.float32))
+    dtype, path = infer_model_dtype(model)
+    assert dtype == torch.float16 and path == ()
+
+
+def test_dtype_inference_rejects_equal_unresolved_parameter_dtypes():
+    class Config:
+        pass
+
+    model = torch.nn.Module()
+    model.config = Config()
+    model.fp16 = torch.nn.Parameter(torch.zeros(8, dtype=torch.float16))
+    model.fp32 = torch.nn.Parameter(torch.zeros(8, dtype=torch.float32))
+    with pytest.raises(ValueError, match=r"float16=8, float32=8"):
+        infer_model_dtype(model)
+
+
+def test_dtype_inference_finds_active_nested_config_without_field_names():
+    class NestedConfig:
+        dtype = torch.bfloat16
+
+    class RootConfig:
+        def __init__(self):
+            self.decoder_settings = NestedConfig()
+
+        def get_text_config(self, decoder=True):
+            return self.decoder_settings
+
+    model = torch.nn.Module()
+    model.config = RootConfig()
+    model.main = torch.nn.Parameter(torch.zeros(8, dtype=torch.bfloat16))
+    dtype, path = infer_model_dtype(model)
+    assert dtype == torch.bfloat16 and path == ("decoder_settings",)
+
+
+@pytest.mark.parametrize("model_type", ["deepseek_v3", "mimo_v2", "minimax"])
+def test_dtype_inference_supports_common_model_config_shapes(model_type):
+    class Config:
+        def __init__(self):
+            self.model_type = model_type
+            self.text_config = {"dtype": "float16"}
+            self.vision_config = {"dtype": "float32"}
+
+        def get_text_config(self, decoder=True):
+            return self.text_config
+
+    model = torch.nn.Module()
+    model.config = Config()
+    model.main = torch.nn.Parameter(torch.zeros(8, dtype=torch.float16))
+    model.special = torch.nn.Parameter(torch.zeros(2, dtype=torch.float32))
+    dtype, path = infer_model_dtype(model)
+    assert dtype == torch.float16 and path == ("text_config",)
+
+
+def test_dtype_export_updates_only_active_config_and_legacy_root_fields():
+    config = {
+        "dtype": "float32",
+        "torch_dtype": "float32",
+        "decoder_settings": {"dtype": "bfloat16", "other_dtype": "float32"},
+        "vision_settings": {"dtype": "float16"},
+    }
+    _set_compressed_tensors_dtype(config, "bfloat16", ("decoder_settings",))
+    assert config["dtype"] == config["torch_dtype"] == "bfloat16"
+    assert config["decoder_settings"]["dtype"] == "bfloat16"
+    assert config["decoder_settings"]["torch_dtype"] == "bfloat16"
+    assert config["decoder_settings"]["other_dtype"] == "float32"
+    assert config["vision_settings"]["dtype"] == "float16"
+
+
+def test_dtype_export_updates_mapping_returned_by_active_config():
+    config = {
+        "text_config": {"dtype": "float16"},
+        "vision_config": {"dtype": "float32"},
+    }
+    _set_compressed_tensors_dtype(config, "float16", ("text_config",))
+    assert config["text_config"]["dtype"] == "float16"
+    assert config["text_config"]["torch_dtype"] == "float16"
+    assert config["vision_config"] == {"dtype": "float32"}
+
+
+def test_metadata_export_updates_nested_active_dtype_only(tmp_path):
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "config.json").write_text(
+        json.dumps(
+            {
+                "text_config": {"dtype": "float16"},
+                "vision_config": {"dtype": "float32"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan = ExecutionPlan()
+    tensor = TensorInfo(
+        "model.layers.0.proj.weight", (8, 8), "bfloat16", "", 2
+    )
+    plan.add_action(
+        tensor,
+        input_format=FormatSpec("bfloat16"),
+        output_format=FormatSpec(
+            "compressed_tensors_w8a8_channelwise",
+            {"activation_num_bits": 8, "strategy": "channel"},
+        ),
+    )
+    write_compressed_tensors_metadata(
+        output,
+        plan,
+        model_dtype="bfloat16",
+        dtype_path=("text_config",),
+    )
+    config = json.loads((output / "config.json").read_text(encoding="utf-8"))
+    assert config["text_config"]["dtype"] == "bfloat16"
+    assert config["text_config"]["torch_dtype"] == "bfloat16"
+    assert config["vision_config"] == {"dtype": "float32"}
+    assert "dtype" not in config and "torch_dtype" not in config
 
 
 LAST_PROJECTION = "model.layers.1.mlp.down_proj"
