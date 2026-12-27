@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 from torch.nn import functional as F
+from torch.utils.checkpoint import checkpoint
 
 from flagos_compressor.quantizers.w8a8 import (
     channel_int8_scales_from_maximum,
@@ -104,12 +105,14 @@ class AutoRoundLinear(nn.Module):
         group_size: int,
         enable_minmax_tuning: bool,
         channel_scale_dtype: torch.dtype | None = None,
+        low_memory: bool = False,
     ) -> None:
         super().__init__()
         self.linear = linear
         self.channel_scale_dtype = channel_scale_dtype
         self.bits = bits
         self.group_size = group_size
+        self.low_memory = low_memory
         self.num_forwards = 0
         self.num_optimization_rows = 0
         groups = linear.in_features // group_size
@@ -153,6 +156,10 @@ class AutoRoundLinear(nn.Module):
         codes = round_ste(weight.float() / scales.float() + self.value).clamp(-128, 127)
         return codes, scales
 
+    def channel_weight(self) -> torch.Tensor:
+        codes, scales = self.channel_codes()
+        return (codes * scales.float()).to(self.linear.weight.dtype)
+
     def quantized(self) -> AutoRoundResult:
         return fake_quantize_symmetric(
             self.linear.weight,
@@ -169,10 +176,15 @@ class AutoRoundLinear(nn.Module):
         self.num_forwards += 1
         if torch.is_grad_enabled():
             self.num_optimization_rows += inputs.numel() // inputs.shape[-1]
+            if self.low_memory:
+                return checkpoint(
+                    self._forward, inputs, use_reentrant=False, preserve_rng_state=False
+                )
+        return self._forward(inputs)
+
+    def _forward(self, inputs: torch.Tensor) -> torch.Tensor:
         if self.channel_scale_dtype is not None:
-            codes, scales = self.channel_codes()
-            weight = (codes * scales.float()).to(self.linear.weight.dtype)
-            return F.linear(fake_quantize_input(inputs), weight, self.linear.bias)
+            return F.linear(fake_quantize_input(inputs), self.channel_weight(), self.linear.bias)
         return F.linear(inputs, self.quantized().weight, self.linear.bias)
 
 
@@ -184,12 +196,47 @@ class SignSGD(torch.optim.Optimizer):
         params,
         lr: float,
         momentum: float = 0.0,
+        offload_gradients: bool = False,
     ) -> None:
         if lr <= 0:
             raise ValueError("learning rate must be positive")
         if momentum < 0:
             raise ValueError("momentum must be non-negative")
         super().__init__(params, {"lr": lr, "momentum": momentum})
+        self._cpu_gradients: dict[torch.Tensor, torch.Tensor] = {}
+        self._gradient_hooks = []
+        if offload_gradients:
+            for group in self.param_groups:
+                for parameter in group["params"]:
+                    if parameter.requires_grad:
+                        self._gradient_hooks.append(
+                            parameter.register_post_accumulate_grad_hook(
+                                self._offload_gradient
+                            )
+                        )
+
+    @torch.no_grad()
+    def _offload_gradient(self, parameter: torch.Tensor) -> None:
+        if parameter.grad is None:
+            return
+        gradient = parameter.grad.detach().to(device="cpu", copy=True)
+        accumulated = self._cpu_gradients.get(parameter)
+        if accumulated is None:
+            self._cpu_gradients[parameter] = gradient
+        else:
+            accumulated.add_(gradient)
+        parameter.grad = None
+
+    def zero_grad(self, set_to_none: bool = True) -> None:
+        self._cpu_gradients.clear()
+        super().zero_grad(set_to_none=set_to_none)
+
+    def close(self) -> None:
+        """Release parameter hooks and host buffers after block optimization."""
+        for handle in self._gradient_hooks:
+            handle.remove()
+        self._gradient_hooks.clear()
+        self._cpu_gradients.clear()
 
     @torch.no_grad()
     def step(self, closure=None):
@@ -197,9 +244,9 @@ class SignSGD(torch.optim.Optimizer):
         for group in self.param_groups:
             momentum = float(group["momentum"])
             for parameter in group["params"]:
-                if parameter.grad is None:
+                direction = self._cpu_gradients.get(parameter, parameter.grad)
+                if direction is None:
                     continue
-                direction = parameter.grad
                 if momentum:
                     state = self.state[parameter]
                     buffer = state.get("momentum_buffer")
@@ -208,7 +255,9 @@ class SignSGD(torch.optim.Optimizer):
                     else:
                         buffer.mul_(momentum).add_(direction)
                     direction = buffer
-                parameter.add_(direction.sign(), alpha=-float(group["lr"]))
+                parameter.add_(
+                    direction.sign().to(parameter.device), alpha=-float(group["lr"])
+                )
         return loss
 
 

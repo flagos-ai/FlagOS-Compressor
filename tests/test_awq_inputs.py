@@ -11,6 +11,7 @@ from flagos_compressor.calibration.modeling import capture_first_layer_inputs, d
 from flagos_compressor.calibration.moe import linearize_fused_experts
 from flagos_compressor.calibration.runner import quantize_layer_awq
 from flagos_compressor.core.policy import AWQPolicy, QuantizationPolicy
+from flagos_compressor.quantizers.awq import search_awq_scale
 
 
 @pytest.mark.parametrize("keyword_input", [False, True])
@@ -41,8 +42,6 @@ def test_replay_keeps_positional_ids_masks_and_mutable_state_per_call(keyword_in
         torch.testing.assert_close(replay(torch.cat(features)), torch.cat(expected))
     with pytest.raises(ValueError, match="feature rows"):
         replay(torch.cat(features)[:1])
-
-
 
 
 def test_runner_search_replays_real_cache_and_each_samples_arguments():
@@ -154,3 +153,78 @@ def test_replay_moves_cache_tensors_and_isolates_mutable_cycles(device):
         torch.testing.assert_close(replay(x), torch.full_like(x, 2))
     assert not cache.keys.any()
     assert not call.kwargs["past_key_values"].keys.any()
+
+
+@pytest.mark.parametrize("scale_mode", ["continuous", "power_of_two"])
+@pytest.mark.parametrize("bits", [4, 8])
+def test_streamed_scale_search_matches_full_corpus_with_unequal_call_sizes(
+    scale_mode, bits
+):
+    """Every output element retains its weight, even across unequal calls."""
+    import copy
+
+    class DenseReplay(nn.Module):
+        def __init__(self, replay):
+            super().__init__()
+            self.replay = replay
+
+        def forward(self, inputs):
+            return self.replay(inputs)
+
+    class StreamingReplay(AWQReplay):
+        def forward(self, inputs):
+            raise AssertionError("Scale search must not concatenate replay outputs")
+
+    torch.manual_seed(48)
+    module = nn.Linear(8, 64, bias=False)
+    features = [
+        torch.randn(rows, 5, 8) * magnitude
+        for rows, magnitude in [(1, 0.2), (3, 4.0), (2, 1.0)]
+    ]
+    calls = [AWQCall.capture((feature,), {}) for feature in features]
+    dense = DenseReplay(AWQReplay(copy.deepcopy(module), calls))
+    streaming = StreamingReplay(copy.deepcopy(module), calls)
+    original = module.weight.detach().clone()
+    inputs = torch.cat(features)
+    options = dict(
+        group_size=4,
+        zero_point=False,
+        n_grid=20,
+        linear_schemes=[(bits, 4, False)],
+        scale_mode=scale_mode,
+        max_chunk_memory=256,
+    )
+    expected = search_awq_scale(dense, [dense.replay.module], inputs, **options)
+    actual = search_awq_scale(streaming, [streaming.module], inputs, **options)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close(streaming.module.weight, original, rtol=0, atol=0)
+
+
+def test_streamed_scale_search_releases_each_device_output_and_restores_on_failure():
+    import weakref
+
+    class WatchedLinear(nn.Linear):
+        calls = 0
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.outputs = []
+
+        def forward(self, inputs):
+            # zip may retain its previous result tuple until the next yield;
+            # live device outputs must remain bounded independently of calls.
+            assert sum(ref() is not None for ref in self.outputs) <= 1
+            self.calls += 1
+            if self.calls == 5:
+                raise RuntimeError("failure during candidate replay")
+            result = super().forward(inputs)
+            self.outputs.append(weakref.ref(result))
+            return result
+
+    module = WatchedLinear(8, 128, bias=False)
+    features = [torch.randn(1, 4, 8) for _ in range(3)]
+    replay = AWQReplay(module, [AWQCall.capture((x,), {}) for x in features])
+    original = module.weight.detach().clone()
+    with pytest.raises(RuntimeError, match="candidate replay"):
+        search_awq_scale(replay, [module], torch.cat(features), group_size=4, n_grid=2)
+    torch.testing.assert_close(module.weight, original, rtol=0, atol=0)

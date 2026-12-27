@@ -99,7 +99,7 @@ The method determines the default format and restricts compatible formats:
 | `awq` | Native `awq` for W4A16/W8A16, GPTQ-compatible `gptq` for W8A16 or selector-local W4A16/W8A16, `compressed-tensors` for W8A8 |
 | `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ, and AutoRound A16 currently support weight-only A16 and require group strategy. Native AWQ GEMM uses group strategy and zero points at both weight widths.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ A16, and AutoRound A16 require group strategy. Native AWQ GEMM uses group strategy and zero points at both weight widths.
 
 ### Calibration options
 
@@ -111,6 +111,7 @@ The method determines the default format and restricts compatible formats:
 | `--calibration-seed` | integer | `42` | Sampling seed |
 | `--calibration-split` | string | `train` | Dataset split |
 | `--calibration-text-column` | string | `text` | Text field or dataset column |
+| `--calibration-checkpoint-dir` | path | none | Save or resume per-layer calibration state. For W8A8, keep this directory outside the input and output directories and resume with a new or empty output directory. |
 | `--calibration-unobserved-policy` | `error` or `rtn` | `error` | Fail on uncovered routed experts, or explicitly record RTN fallback weights |
 | `--trust-remote-code` / `--no-trust-remote-code` | flag | false | Allow remote Transformers model or tokenizer code when required; this is not passed to dataset loading |
 
@@ -137,13 +138,11 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-apply-clip` / `--no-awq-apply-clip` | flag | true | Enable output-MSE clipping |
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
-| `--awq-scale-retry` | `none`, `power_of_two` | `none` | Retry finite scaling tolerance failures after rollback with power-of-two scales. |
-| `--awq-identity-fallback` | flag | false | If the power-of-two retry exceeds tolerance, verify the original layer before clipping and packing. |
+| `--awq-scale-mode` | `continuous`, `power_of_two` | `continuous` | Choose continuous or power-of-two AWQ scaling. |
 | `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
 
-Recipes accept the corresponding keys `awq.scale_retry`, `awq.identity_fallback`,
-and `awq.mapping_scope`. The layer report records the chosen scale strategy and
-the sample and output that exceeded tolerance on each rejected attempt.
+Recipes accept the corresponding keys `awq.scale_mode` and `awq.mapping_scope`.
+The layer report records the chosen scale mode and mapping scope.
 
 AWQ uses three output paths:
 
@@ -171,6 +170,7 @@ Check support for per-module overrides in the target runtime.
 | `--autoround-momentum` | non-negative float | `0.0` | Optimizer momentum |
 | `--autoround-minmax-tuning` / `--no-autoround-minmax-tuning` | flag | true | Enable min/max tuning |
 | `--autoround-quantized-input` / `--no-autoround-quantized-input` | flag | true | Enable quantized-input cascading |
+| `--autoround-low-memory` / `--no-autoround-low-memory` | flag | false | Recompute quantized linears and accumulate AutoRound gradients on CPU. |
 
 AutoRound A16 uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
 When importing an official AutoRound JSON configuration, the bridge recognizes

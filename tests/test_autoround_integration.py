@@ -174,3 +174,15 @@ def test_official_reference_builder_is_lazy_and_overrideable(monkeypatch):
     assert captured["tokenizer"] == "tokenizer"
     assert captured["scheme"] == "W4A16"
     assert captured["device_map"] == "cpu"
+
+
+def test_native_low_memory_policy_accepts_recipe_and_cli_override():
+    from flagos_compressor.cli.helpers import _build_autoround_policy
+
+    assert _build_autoround_policy(
+        Namespace(), {"autoround": {"low_memory": True}}
+    ).low_memory
+    assert not _build_autoround_policy(
+        Namespace(autoround_low_memory=False),
+        {"autoround": {"low_memory": True}},
+    ).low_memory

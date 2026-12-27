@@ -231,9 +231,14 @@ def forward_layer_samples(
     samples: list[tuple[tuple[Any, ...], dict[str, Any]]],
     *,
     device: torch.device,
+    coverage: dict[str, int] | None = None,
 ) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
+    from .parallel import place_layer, batched_forward_samples
+
     outputs: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
-    layer.to(device)
+    place_layer(layer, device)
+    if getattr(layer, "_calibration_execution", None) is not None:
+        return batched_forward_samples(layer, samples, device=device, coverage=coverage)
     for args, kwargs in samples:
         moved_args = move_to_device(args, device)
         moved_kwargs = prepare_forward_kwargs(layer, kwargs, device)

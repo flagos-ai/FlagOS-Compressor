@@ -5,7 +5,11 @@ import logging
 
 from flagos_compressor.backends.registry import build_backend
 from flagos_compressor.core.executor import execute_plan
-from flagos_compressor.core.parallel import execute_plan_parallel, normalize_devices
+from flagos_compressor.core.parallel import (
+    execute_plan_parallel,
+    normalize_devices,
+    validate_backend_device,
+)
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 
 logger = logging.getLogger(__name__)
@@ -32,6 +36,7 @@ def print_parallel_plan(args, devices):
 
 
 def execute_checkpoint(args, plan, devices):
+    validate_backend_device(args.backend, getattr(args, "device", None))
     if devices:
         return execute_plan_parallel(args.input, args.output, plan,
                                      backend=args.backend, devices=devices,

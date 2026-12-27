@@ -120,6 +120,7 @@ def _patch_config(
             "static_groups": static_groups,
             "quant_method": "gptq",
             "checkpoint_format": "gptq",
+            "provider": "flagos-compressor",
             # Full names work for heterogeneous selection in vLLM and retain
             # the sequential grouping contract expected by GPTQModel.
             "modules_in_block_to_quantize": [quantized_modules],
@@ -449,10 +450,14 @@ def save_native_quantized_model(
         else "model{suffix}.safetensors"
     )
     split = _write_state_dict_shards(checkpoint, state, output, filename_pattern, max_shard_size)
+    # The hub planner counts shared storage once, but the safetensors writer
+    # above clones aliases (e.g. tied embedding/lm_head). Count serialized
+    # tensor payloads so both index variants describe the actual files.
+    serialized_size = sum(t.numel() * t.element_size() for t in state.values())
     checkpoint.write_index(
         output,
         dict(split.tensor_to_filename),
-        total_size=int(split.metadata["total_size"]),
+        total_size=serialized_size,
     )
     if expected_packing == "gptq" and split.is_sharded:
         # AutoGPTQ searches for an index alongside its canonical model basename,
@@ -463,7 +468,7 @@ def save_native_quantized_model(
         native_index.write_text(
             json.dumps(
                 {
-                    "metadata": split.metadata,
+                    "metadata": {**split.metadata, "total_size": serialized_size},
                     "weight_map": split.tensor_to_filename,
                 },
                 indent=2,

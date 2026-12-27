@@ -65,7 +65,7 @@ def quantized_linear_inputs(
     def quantize(module, args, kwargs):
         inputs = args[0] if args else kwargs["input"]
         if scales is not None:
-            inputs = (inputs / scales).to(inputs.dtype)
+            inputs = (inputs / scales.to(inputs.device)).to(inputs.dtype)
         rounded = fake_quantize_input(inputs)
         if args:
             return (rounded, *args[1:]), kwargs

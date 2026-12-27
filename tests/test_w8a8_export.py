@@ -42,7 +42,7 @@ def llama_source(tmp_path_factory):
     return source
 
 
-def _quantize(source, output, method, data, scale_dtype="fp32"):
+def _quantize(source, output, method, data, scale_dtype="fp32", *, checkpoint_dir=None):
     example = Path(__file__).parents[1] / "examples" / "recipes" / f"{method}-w8a8.yaml"
     recipe = yaml.safe_load(example.read_text(encoding="utf-8"))
     recipe["calibration"].update(data=data, samples=1, sequence_length=16, seed=7)
@@ -54,7 +54,39 @@ def _quantize(source, output, method, data, scale_dtype="fp32"):
         "quantize", "--input", str(source), "--output", str(output),
         "--recipe", str(recipe_path), "--scale-dtype", scale_dtype,
         "--backend", "cpu", "--device", "cpu", "--strict-backend",
+        *(["--calibration-checkpoint-dir", str(checkpoint_dir)] if checkpoint_dir else []),
     ])
+
+
+@pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
+def test_w8a8_checkpoint_resume_preserves_export(tmp_path, llama_source, method, monkeypatch):
+    from flagos_compressor.calibration import runner
+
+    checkpoints = tmp_path / "checkpoints"
+    first, resumed = tmp_path / "first", tmp_path / "resumed"
+    data = ["private sample"]
+    _quantize(llama_source, first, method, data, checkpoint_dir=checkpoints)
+
+    def already_complete(*args, **kwargs):
+        pytest.fail("Recovered layers should not be calibrated again")
+
+    monkeypatch.setattr(runner, "quantize_layer_" + method, already_complete)
+    _quantize(llama_source, resumed, method, data, checkpoint_dir=checkpoints)
+    expected = load_file(first / "model.safetensors")
+    actual = load_file(resumed / "model.safetensors")
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    assert validate_artifact(resumed)["valid"]
+    for path in resumed.rglob("*.json"):
+        assert data[0] not in path.read_text()
+
+
+@pytest.mark.parametrize("location", ["source", "output"])
+def test_w8a8_recovery_state_stays_outside_export(tmp_path, llama_source, location):
+    output = tmp_path / "output"
+    parent = llama_source if location == "source" else output
+    with pytest.raises(ValueError, match="Keep calibration checkpoints outside"):
+        _quantize(llama_source, output, "gptq", ["sample"], checkpoint_dir=parent / "recovery")
+    assert not (parent / "recovery").exists()
 
 
 @pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
@@ -375,8 +407,8 @@ def test_autoround_rejects_nonfinite_learned_codes(tmp_path, llama_source, monke
 
     snapshot = runner._snapshot_autoround_parameters
 
-    def corrupt_rounding(wrappers):
-        parameters = snapshot(wrappers)
+    def corrupt_rounding(wrappers, *, on_device):
+        parameters = snapshot(wrappers, on_device=on_device)
         parameters["mlp.down_proj"][0][0, 0] = float("nan")
         return parameters
 
