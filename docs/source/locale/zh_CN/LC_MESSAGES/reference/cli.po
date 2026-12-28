@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -28,7 +27,9 @@ msgid ""
 "Use this page to look up commands, option names, defaults, and "
 "applicability rules. Run `flagos-compressor <command> --help` in the "
 "installed checkout for the parser's live help text."
-msgstr "使用此页面查阅命令、选项名称、默认值和适用规则。在已安装的检出中运行 `flagos-compressor <command> --help`，查看解析器的实时帮助文本。"
+msgstr ""
+"使用此页面查阅命令、选项名称、默认值和适用规则。在已安装的检出中运行 `flagos-compressor <command> "
+"--help`，查看解析器的实时帮助文本。"
 
 #: ../../source/reference/cli.md:5
 msgid "Commands"
@@ -50,7 +51,7 @@ msgstr "`convert`"
 msgid "Convert recognized FP4 or FP8 checkpoint weights to BF16"
 msgstr "将已识别的 FP4 或 FP8 检查点权重转换为 BF16"
 
-#: ../../source/reference/cli.md ../../source/reference/cli.md:44
+#: ../../source/reference/cli.md ../../source/reference/cli.md:45
 msgid "`quantize`"
 msgstr "`quantize`"
 
@@ -58,7 +59,7 @@ msgstr "`quantize`"
 msgid "Quantize selected weights to INT4 or INT8"
 msgstr "将选中的权重量化为 INT4 或 INT8"
 
-#: ../../source/reference/cli.md ../../source/reference/cli.md:195
+#: ../../source/reference/cli.md ../../source/reference/cli.md:219
 msgid "`inspect`"
 msgstr "`inspect`"
 
@@ -66,7 +67,7 @@ msgstr "`inspect`"
 msgid "Inspect checkpoint formats and selectable weight groups"
 msgstr "检查检查点格式和可选择的权重组"
 
-#: ../../source/reference/cli.md ../../source/reference/cli.md:204
+#: ../../source/reference/cli.md ../../source/reference/cli.md:228
 msgid "`validate`"
 msgstr "`validate`"
 
@@ -173,31 +174,97 @@ msgid "backend default"
 msgstr "后端默认值"
 
 #: ../../source/reference/cli.md
-msgid "Optional device identifier, such as `cuda:0`"
-msgstr "可选的设备标识符，例如 `cuda:0`"
-
-#: ../../source/reference/cli.md:31
-msgid "Example:"
-msgstr "示例："
-
-#: ../../source/reference/cli.md:42
-msgid ""
-"For backward compatibility, a command line beginning with legacy "
-"`--input` or another non-command option is treated as `convert`. The "
-"explicit `convert` form is preferred."
-msgstr "For backward compatibility， a command line beginning with 旧版 `--input` or another non-command option is treated as `convert`。 The 显式 `convert` 形式 is 优先。"
-
-#: ../../source/reference/cli.md:50
-msgid "Input, output, and selection options"
-msgstr "输入、输出和选择选项"
+msgid "Optional device identifier, such as `cuda:0`. Mutually exclusive with `--devices`"
+msgstr "可选设备标识符，例如 `cuda:0`。不能与 `--devices` 同时使用。"
 
 #: ../../source/reference/cli.md
-msgid "`--recipe`"
-msgstr "`--recipe`"
+msgid "`--devices`"
+msgstr "`--devices`"
+
+#: ../../source/reference/cli.md
+msgid "space-separated list"
+msgstr "以空格分隔的列表"
 
 #: ../../source/reference/cli.md
 msgid "none"
 msgstr "无"
+
+#: ../../source/reference/cli.md
+msgid ""
+"Parallel shard execution on these devices, e.g. `--backend cuda --devices"
+" 0,1,2,3` or `--devices cuda:0 cuda:1`. Mutually exclusive with "
+"`--device`"
+msgstr ""
+"在这些设备上并行执行分片，例如 `--backend cuda --devices 0,1,2,3` 或 `--devices cuda:0 cuda:1`。不能与 `--device` 同时使用。"
+
+#: ../../source/reference/cli.md:75
+msgid ""
+"GPTQ, AWQ, and AutoRound accept selector-local groupwise W4A16/W8A16 "
+"clauses and export GPTQ-compatible tensors with calibration provenance. "
+"See [per-selector quantization](../how-to/per-selector-quantization.md"
+"#calibrate-mixed-int4-and-int8-weights) for mixed calibration examples."
+msgstr ""
+"GPTQ、AWQ 和 AutoRound 接受选择器局部的分组式 W4A16/W8A16 子句，并导出带有校准来源信息的 GPTQ 兼容张量。混合校准示例请参阅[按选择器量化](../how-to/per-selector-quantization.md#calibrate-mixed-int4-and-int8-weights)。"
+
+#: ../../source/reference/cli.md:103
+msgid ""
+"`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel "
+"strategy currently supports INT8 only, and `--group-size` must be "
+"omitted. W8A16 channel is valid for ordinary Linear, attention, and "
+"shared-expert weights, but routed-expert weights require W8A16 group or "
+"the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support "
+"weight-only A16 and require group strategy. Native AutoAWQ GEMM currently"
+" supports only 4-bit weights and requires zero points."
+msgstr ""
+"`--activation-bits 8` 要求 `--bits 8 --strategy channel`。通道策略目前仅支持 INT8，且必须省略 `--group-size`。W8A16 通道量化适用于普通 Linear、注意力和共享专家权重；路由专家权重需要使用 W8A16 分组量化或完整的 W8A8 策略。GPTQ、AWQ 和 AutoRound 目前支持仅权重 A16，并要求分组策略。原生 AutoAWQ GEMM 目前仅支持 4 位权重，且要求使用零点。"
+
+#: ../../source/reference/cli.md
+msgid "`--calibration-unobserved-policy`"
+msgstr "`--calibration-unobserved-policy`"
+
+#: ../../source/reference/cli.md
+msgid "`error` or `rtn`"
+msgstr "`error` 或 `rtn`"
+
+#: ../../source/reference/cli.md
+msgid "`error`"
+msgstr "`error`"
+
+#: ../../source/reference/cli.md
+msgid ""
+"Fail on uncovered routed experts, or explicitly record RTN fallback "
+"weights"
+msgstr "未覆盖路由专家时失败，或显式记录使用 RTN 回退的权重。"
+"当路由专家未被覆盖时失败，或显式记录采用 RTN 回退的权重。"
+
+#: ../../source/reference/cli.md:142
+msgid ""
+"AWQ requires group strategy and A16 activations. Legacy GEMM exports "
+"require 4-bit weights and zero points. Selector-local GPTQ-compatible "
+"exports support W4/W8; W8 is symmetric. Set `--no-awq-zero-point` when "
+"the target loader also requires symmetric W4. Check support for per-"
+"module overrides in that runtime."
+msgstr ""
+"AWQ 要求分组策略和 A16 激活值。旧版 GEMM 导出要求 4 位权重和零点。选择器局部的 GPTQ 兼容导出支持 W4/W8；W8 为对称量化。如果目标加载器也要求 W4 对称量化，请设置 `--no-awq-zero-point`。请确认该运行时支持逐模块覆盖。"
+
+#: ../../source/reference/cli.md:168
+msgid "Backend options"
+msgstr "后端选项"
+
+#: ../../source/reference/cli.md
+msgid "Device identifier. Mutually exclusive with `--devices`"
+msgstr "设备标识符。不能与 `--devices` 同时使用。"
+
+#: ../../source/reference/cli.md
+msgid ""
+"Parallel shard execution on these devices. Supports MSE quantization "
+"only; calibrated methods require `--device`. Mutually exclusive with "
+"`--device`"
+msgstr ""
+"在这些设备上并行执行分片。仅支持 MSE 量化；校准方法需要使用 `--device`。不能与 `--device` 同时使用。"
+#: ../../source/reference/cli.md
+msgid "`--recipe`"
+msgstr "`--recipe`"
 
 #: ../../source/reference/cli.md
 msgid "YAML recipe"
@@ -247,18 +314,18 @@ msgstr "排除 匹配的 检查点 权重 名称"
 msgid "Build and print the plan without writing output"
 msgstr "Build and print the 计划 without writing 输出"
 
-#: ../../source/reference/cli.md:63
+#: ../../source/reference/cli.md:64
 msgid ""
 "At least one selection source is needed. Built-in selectors and name "
 "patterns are combined as a union, then exclusions are applied. See the "
 "[selector reference](selectors.md)."
 msgstr "至少需要一个选择来源。内置选择器和名称模式会合并为并集，然后应用排除项。请参阅[选择器参考](selectors.md)。"
 
-#: ../../source/reference/cli.md:65
+#: ../../source/reference/cli.md:66
 msgid "Per-selector mode is an alternate selection form. It uses clauses such as:"
 msgstr "Per-选择器 mode is an 替代 选择 形式。 It 使用 子句 such as："
 
-#: ../../source/reference/cli.md:72
+#: ../../source/reference/cli.md:73
 msgid ""
 "Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format"
 " is `int4` or `int8`. Selector-local options reuse CLI names without "
@@ -267,9 +334,23 @@ msgid ""
 "in and name rules are ordered, with the last matching rule winning; "
 "global exclusions are applied afterward. Do not mix selector-local "
 "clauses with the legacy homogeneous selection form."
-msgstr "Each clause starts with `SELECTOR=WEIGHT_FORMAT`， where the 权重 format is `int4` or `int8`。 选择器-本地 选项 reuse CLI 名称 without `--`： `activation-bits`， `strategy`， `group-size`， `scale-dtype`， and `chunk-size`。 本地 `activation-bits` and `strategy` are 必需。 Built-in and name rules are ordered， with the last 匹配的 rule winning； global 排除项 are 应用 afterward。 Do not mix 选择器-本地 子句 with the 旧版 homogeneous 选择 形式。"
+msgstr ""
+"Each clause starts with `SELECTOR=WEIGHT_FORMAT`， where the 权重 format is "
+"`int4` or `int8`。 选择器-本地 选项 reuse CLI 名称 without `--`： `activation-bits`，"
+" `strategy`， `group-size`， `scale-dtype`， and `chunk-size`。 本地 "
+"`activation-bits` and `strategy` are 必需。 Built-in and name rules are "
+"ordered， with the last 匹配的 rule winning； global 排除项 are 应用 afterward。 Do "
+"not mix 选择器-本地 子句 with the 旧版 homogeneous 选择 形式。"
 
-#: ../../source/reference/cli.md:74
+#: ../../source/reference/cli.md:75
+msgid ""
+"GPTQ, AWQ, and AutoRound accept selector-local groupwise W4A16/W8A16 "
+"clauses and export GPTQ-compatible tensors with calibration provenance. "
+"See [per-selector quantization](../how-to/per-selector-quantization.md"
+"#calibrate-mixed-int4-and-int8-weights) for mixed calibration examples."
+msgstr ""
+
+#: ../../source/reference/cli.md:80
 msgid "Quantization options"
 msgstr "量化选项"
 
@@ -413,7 +494,7 @@ msgstr "`4096` for INT4, `1024` for INT8"
 msgid "Processing chunk size"
 msgstr "处理分块大小"
 
-#: ../../source/reference/cli.md:88
+#: ../../source/reference/cli.md:94
 msgid "The method determines the default format and restricts compatible formats:"
 msgstr "方法决定默认格式，并限制兼容格式："
 
@@ -441,7 +522,7 @@ msgstr "`awq`"
 msgid "`autoround`"
 msgstr "`autoround`"
 
-#: ../../source/reference/cli.md:97
+#: ../../source/reference/cli.md:103
 msgid ""
 "`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel "
 "strategy currently supports INT8 only, and `--group-size` must be "
@@ -450,9 +531,14 @@ msgid ""
 "the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support "
 "weight-only A16 and require group strategy. Native AutoAWQ GEMM currently"
 " supports only 4-bit weights and requires zero points."
-msgstr "`--activation-bits 8` 需要 `--bits 8 --strategy channel`。 Channel 策略 当前 支持 INT8 仅， and `--group-size` 必须 be omitted。 W8A16 通道 is valid for 普通 Linear， 注意力， and shared-expert 权重， but routed-expert 权重 require W8A16 分组 or the 完整 W8A8 策略。 GPTQ， AWQ， and AutoRound 当前 support 权重-仅 A16 and require 分组 策略。 原生 AutoAWQ GEMM 当前 支持 仅 4-位 权重 and 需要 zero points。"
+msgstr ""
+"`--activation-bits 8` 需要 `--bits 8 --strategy channel`。 Channel 策略 当前 支持 "
+"INT8 仅， and `--group-size` 必须 be omitted。 W8A16 通道 is valid for 普通 "
+"Linear， 注意力， and shared-expert 权重， but routed-expert 权重 require W8A16 分组 "
+"or the 完整 W8A8 策略。 GPTQ， AWQ， and AutoRound 当前 support 权重-仅 A16 and "
+"require 分组 策略。 原生 AutoAWQ GEMM 当前 支持 仅 4-位 权重 and 需要 zero points。"
 
-#: ../../source/reference/cli.md:99
+#: ../../source/reference/cli.md:105
 msgid "Calibration options"
 msgstr "校准选项"
 
@@ -533,6 +619,23 @@ msgid "Text field or dataset column"
 msgstr "文本字段或数据集列"
 
 #: ../../source/reference/cli.md
+msgid "`--calibration-unobserved-policy`"
+msgstr "`--calibration-unobserved-policy`"
+
+#: ../../source/reference/cli.md
+msgid "`error` or `rtn`"
+msgstr "`error` 或 `rtn`"
+
+#: ../../source/reference/cli.md
+msgstr "`error`"
+
+#: ../../source/reference/cli.md
+msgid ""
+"Fail on uncovered routed experts, or explicitly record RTN fallback "
+"weights"
+msgstr ""
+
+#: ../../source/reference/cli.md
 msgid "`--trust-remote-code` / `--no-trust-remote-code`"
 msgstr "`--trust-remote-code` / `--no-trust-remote-code`"
 
@@ -540,16 +643,20 @@ msgstr "`--trust-remote-code` / `--no-trust-remote-code`"
 msgid ""
 "Allow remote Transformers model or tokenizer code when required; this is "
 "not passed to dataset loading"
-msgstr "允许 远程 Transformers model or tokenizer 代码 when 必需； this is not passed to 数据集 加载"
+msgstr ""
+"允许 远程 Transformers model or tokenizer 代码 when 必需； this is not passed to "
+"数据集 加载"
 
-#: ../../source/reference/cli.md:111
+#: ../../source/reference/cli.md:118
 msgid ""
 "The `datasets` optional dependency is needed for Hugging Face dataset "
 "names. Local files do not require it. See [calibrate models](../how-to"
 "/calibrate-models.md)."
-msgstr "The `datasets` 可选 依赖项 is 需要 for Hugging Face 数据集 名称。 本地 files do not require it。 See [calibrate models](../how-to/calibrate-models.md)。"
+msgstr ""
+"The `datasets` 可选 依赖项 is 需要 for Hugging Face 数据集 名称。 本地 files do not "
+"require it。 See [calibrate models](../how-to/calibrate-models.md)。"
 
-#: ../../source/reference/cli.md:113
+#: ../../source/reference/cli.md:120
 msgid "GPTQ options"
 msgstr "GPTQ 选项"
 
@@ -613,7 +720,7 @@ msgstr "`--symmetric` / `--no-symmetric`"
 msgid "Use symmetric weights"
 msgstr "使用对称权重"
 
-#: ../../source/reference/cli.md:124
+#: ../../source/reference/cli.md:131
 msgid "AWQ options"
 msgstr "AWQ 选项"
 
@@ -677,13 +784,16 @@ msgstr "`1073741824`"
 msgid "Maximum AWQ chunk memory in bytes"
 msgstr "AWQ 分块最大内存（字节）"
 
-#: ../../source/reference/cli.md:135
+#: ../../source/reference/cli.md:142
 msgid ""
-"AWQ currently requires group strategy, A16 activations, 4-bit weights, "
-"and zero points."
-msgstr "AWQ 当前 需要 分组 策略， A16 activations， 4-位 权重， and zero points。"
+"AWQ requires group strategy and A16 activations. Legacy GEMM exports "
+"require 4-bit weights and zero points. Selector-local GPTQ-compatible "
+"exports support W4/W8; W8 is symmetric. Set `--no-awq-zero-point` when "
+"the target loader also requires symmetric W4. Check support for per-"
+"module overrides in that runtime."
+msgstr ""
 
-#: ../../source/reference/cli.md:137
+#: ../../source/reference/cli.md:147
 msgid "AutoRound options"
 msgstr "AutoRound 选项"
 
@@ -783,7 +893,7 @@ msgstr "`--autoround-quantized-input` / `--no-autoround-quantized-input`"
 msgid "Enable quantized-input cascading"
 msgstr "启用量化输入级联"
 
-#: ../../source/reference/cli.md:151
+#: ../../source/reference/cli.md:161
 msgid ""
 "AutoRound uses the GPTQ tensor ABI while retaining `autoround` algorithm "
 "provenance. The optional `official-autoround` extra provides the official"
@@ -792,9 +902,15 @@ msgid ""
 "`iters`, `nsamples`, `seqlen`, and both `enable_quantized_input` and the "
 "official historical spelling `enable_quanted_input`. Explicit CLI and "
 "recipe values take precedence over imported values."
-msgstr "AutoRound 使用 the GPTQ tensor ABI while retaining `autoround` 算法 来源。 The 可选 `official-autoround` extra provides the 官方 包 集成。 When importing an 官方 AutoRound JSON 配置， the bridge 识别 `scheme`， `bits`， `group_size`， `iters`， `nsamples`， `seqlen`， and both `enable_quantized_input` and the 官方 historical spelling `enable_quanted_input`。 显式 CLI and 配方 值 take precedence over imported 值。"
+msgstr ""
+"AutoRound 使用 the GPTQ tensor ABI while retaining `autoround` 算法 来源。 The "
+"可选 `official-autoround` extra provides the 官方 包 集成。 When importing an 官方 "
+"AutoRound JSON 配置， the bridge 识别 `scheme`， `bits`， `group_size`， `iters`，"
+" `nsamples`， `seqlen`， and both `enable_quantized_input` and the 官方 "
+"historical spelling `enable_quanted_input`。 显式 CLI and 配方 值 take "
+"precedence over imported 值。"
 
-#: ../../source/reference/cli.md:158
+#: ../../source/reference/cli.md:168
 msgid "Backend options"
 msgstr "后端选项"
 
@@ -803,33 +919,58 @@ msgid "Backend name exposed by the local PyTorch environment"
 msgstr "本地 PyTorch 环境公开的后端名称"
 
 #: ../../source/reference/cli.md
-msgid "Device identifier"
-msgstr "设备标识符"
+msgid "Device identifier. Mutually exclusive with `--devices`"
+msgstr ""
 
-#: ../../source/reference/cli.md:165
+#: ../../source/reference/cli.md
+msgid ""
+"Parallel shard execution on these devices. Supports MSE quantization "
+"only; calibrated methods require `--device`. Mutually exclusive with "
+"`--device`"
+msgstr ""
+
+#: ../../source/reference/cli.md:176
 msgid ""
 "The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other "
 "registered PyTorch device extensions may be used with their actual "
 "backend name. An unavailable accelerator can trigger CPU fallback in the "
 "non-calibrated execution path. Treat fallback as functional evidence, not"
 " target-device performance evidence."
-msgstr "The built-in 示例 are `cpu`， `cuda`， `npu`， `mlu`， and `musa`。 Other 注册的 PyTorch 设备 扩展 may be used with their actual 后端 name。 An unavailable accelerator can trigger CPU 回退 in the non-calibrated execution 路径。 Treat 回退 as 功能 证据， not 目标-设备 性能 证据。"
+msgstr ""
+"The built-in 示例 are `cpu`， `cuda`， `npu`， `mlu`， and `musa`。 Other 注册的 "
+"PyTorch 设备 扩展 may be used with their actual 后端 name。 An unavailable "
+"accelerator can trigger CPU 回退 in the non-calibrated execution 路径。 Treat "
+"回退 as 功能 证据， not 目标-设备 性能 证据。"
 
-#: ../../source/reference/cli.md:167
+#: ../../source/reference/cli.md:178
 msgid "Quantize examples"
 msgstr "量化示例"
 
-#: ../../source/reference/cli.md:202
+#: ../../source/reference/cli.md:226
 msgid ""
 "`inspect` reports recognized source formats, tensor groups, shapes, and "
 "selection information. Use its JSON output when archiving an audit or "
 "investigating an unfamiliar model."
-msgstr "`inspect` 报告 已识别的 源 格式， tensor 组， 形状， and 选择 信息。 Use its JSON 输出 when archiving an audit or investigating an unfamiliar model。"
+msgstr ""
+"`inspect` 报告 已识别的 源 格式， tensor 组， 形状， and 选择 信息。 Use its JSON 输出 when "
+"archiving an audit or investigating an unfamiliar model。"
 
-#: ../../source/reference/cli.md:211
+#: ../../source/reference/cli.md:235
 msgid ""
 "`validate` checks artifact structure and metadata. It does not prove "
 "inference loading, accuracy, memory, throughput, or production readiness."
 " See [output validation](../how-to/validate-outputs.md)."
-msgstr "`validate` checks 产物 结构 and 元数据。 It does not prove 推理 加载， 精度， 内存， 吞吐量， or production readiness。 See [output validation](../how-to/validate-outputs.md)。"
+msgstr ""
+"`validate` checks 产物 结构 and 元数据。 It does not prove 推理 加载， 精度， 内存， 吞吐量， or"
+" production readiness。 See [output validation](../how-to/validate-"
+"outputs.md)。"
+
+#~ msgid ""
+#~ "AWQ currently requires group strategy, "
+#~ "A16 activations, 4-bit weights, and zero"
+#~ " points."
+#~ msgstr "AWQ 当前 需要 分组 策略， A16 activations， 4-位 权重， and zero points。"
+
+#~ msgid "Device identifier"
+#~ msgstr "设备标识符"
 

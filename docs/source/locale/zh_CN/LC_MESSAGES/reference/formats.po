@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -79,6 +78,24 @@ msgid "Only strict 128 × 128 block layout is recognized"
 msgstr "仅 strict 128 × 128 块 layout is 已识别的"
 
 #: ../../source/reference/formats.md
+msgid "MXFP8 E4M3 + E8M0"
+msgstr "MXFP8 E4M3 + E8M0"
+
+#: ../../source/reference/formats.md
+msgid "Convert to BF16 through the recognized layout"
+msgstr "通过已识别的布局转换为 BF16"
+
+#: ../../source/reference/formats.md
+msgstr "每个普通二维权重行中，每连续 32 列使用一个 E8M0 scale；scale 形状为 `(rows, cols // 32)`"
+
+#: ../../source/reference/formats.md
+msgid "NVFP4 + E4M3 block scale"
+msgstr "NVFP4 + E4M3 block scale"
+
+#: ../../source/reference/formats.md
+msgstr "打包的 UINT8 权重，使用逐组 E4M3 block scale 和一个全局 scale 张量"
+
+#: ../../source/reference/formats.md
 msgid "Unknown low-precision layout"
 msgstr "未知低精度布局"
 
@@ -102,7 +119,7 @@ msgstr "Not recommended for re-量化"
 msgid "Start from the original source checkpoint"
 msgstr "Start from the 原始 源 检查点"
 
-#: ../../source/reference/formats.md:15
+#: ../../source/reference/formats.md:17
 msgid ""
 "The loader accepts a single `model.safetensors` file or an indexed "
 "sharded checkpoint with `model.safetensors.index.json` and its referenced"
@@ -110,54 +127,111 @@ msgid ""
 " documented validation workflow primarily covers indexed sharded "
 "checkpoints; single-file input is implemented but should still be checked"
 " in the target code and runtime environment."
-msgstr "The loader accepts a single `model.safetensors` file or an 带索引的 分片的 检查点 with `model.safetensors.index.json` and its referenced 分片。 PyTorch `.bin` 检查点 are not an 接受的 输入 format。 The documented 验证 工作流 primarily covers 带索引的 分片的 检查点； single-file 输入 is implemented but should still be checked in the 目标 代码 and 运行时 环境。"
+msgstr ""
+"The loader accepts a single `model.safetensors` file or an 带索引的 分片的 检查点 "
+"with `model.safetensors.index.json` and its referenced 分片。 PyTorch `.bin`"
+" 检查点 are not an 接受的 输入 format。 The documented 验证 工作流 primarily covers "
+"带索引的 分片的 检查点； single-file 输入 is implemented but should still be checked "
+"in the 目标 代码 and 运行时 环境。"
 
-#: ../../source/reference/formats.md:17
+#: ../../source/reference/formats.md:19
 msgid "A source directory normally contains:"
 msgstr "A 源 目录 normally 包含："
 
-#: ../../source/reference/formats.md:27
+#: ../../source/reference/formats.md:29
 msgid ""
 "For a single-file checkpoint, use `model.safetensors` instead of the "
 "index and shard set. Keep input and output directories separate. For a "
 "formal run, use a new empty output directory so stale shards, indexes, "
 "manifests, or configuration files cannot be mixed with the new result."
-msgstr "For a single-file 检查点， use `model.safetensors` instead of the index and shard set。 Keep 输入 and 输出 目录 单独。 For a 正式 运行， use a new 空 输出 目录 so stale 分片， indexes， manifests， or 配置 files cannot be mixed with the new 结果。"
+msgstr ""
+"For a single-file 检查点， use `model.safetensors` instead of the index and "
+"shard set。 Keep 输入 and 输出 目录 单独。 For a 正式 运行， use a new 空 输出 目录 so stale "
+"分片， indexes， manifests， or 配置 files cannot be mixed with the new 结果。"
 
-#: ../../source/reference/formats.md:29
+#: ../../source/reference/formats.md:31
+msgid "MXFP8 recognition"
+msgstr "MXFP8 识别"
+
+#: ../../source/reference/formats.md:33
+msgid ""
+"MXFP8 uses E4M3 weights with E8M0 scales grouped along the column "
+"dimension: each ordinary two-dimensional weight row has one scale for "
+"every 32 consecutive columns. For a weight with shape `(rows, cols)`, the"
+" scale shape is `(rows, cols // 32)`, and `cols` must be divisible by 32."
+" DeepSeek V4.1 Engram embedding tensors are handled by a separate `[1, "
+"32]` block-layout recognition path; this is not the MXFP8 layout "
+"described above. When selected, the current conversion path dequantizes "
+"Engram weights to BF16."
+msgstr ""
+"MXFP8 使用 E4M3 权重和 E8M0 scale，沿列维度分组：普通二维权重的每一行每连续 32 列使用一个 scale。对于形状为 `(rows, cols)` 的权重，scale 形状为 `(rows, cols // 32)`，且 `cols` 必须能被 32 整除。DeepSeek V4.1 的 Engram embedding 张量使用独立的 `[1, 32]` block 布局识别路径，与上述 MXFP8 布局不同。选中转换时，当前转换路径会将 Engram 权重反量化为 BF16。"
+
+#: ../../source/reference/formats.md:39
+msgid ""
+"E8M0 scale code `255` is a reserved NaN and is rejected. The scale tensor"
+" must use `uint8` or `float8_e8m0fnu` dtype."
+msgstr "E8M0 scale 编码 `255` 是保留的 NaN 值，会被拒绝。scale 张量必须使用 `uint8` 或 `float8_e8m0fnu` 数据类型。"
+
+#: ../../source/reference/formats.md:41
+msgid "DeepSeek V4.1 additional layouts"
+msgstr "DeepSeek V4.1 的其他布局"
+
+#: ../../source/reference/formats.md:43
+msgid ""
+"For DeepSeek V4.1, expert weights may use the separate MXFP4 E2M1 + E8M0 "
+"layout. Engram embedding tensors have their own `[1, 32]` block-layout "
+"recognition path; this is not the MXFP8 layout above. When selected, the "
+"current conversion path dequantizes Engram weights to BF16."
+msgstr ""
+"对于 DeepSeek V4.1，专家权重可能采用独立的 MXFP4 E2M1 + E8M0 布局。Engram embedding 张量有自己的 `[1, 32]` block 布局识别路径，与上面的 MXFP8 布局不同。选中转换时，当前转换路径会将 Engram 权重反量化为 BF16。"
+
+#: ../../source/reference/formats.md:45
+msgid "NVFP4 recognition"
+msgstr "NVFP4 识别"
+
+#: ../../source/reference/formats.md:47
+msgid ""
+"NVFP4 uses packed UINT8 weights with E4M3 block scales and a single "
+"global scale tensor. The weight must be a two-dimensional UINT8 tensor "
+"with one E4M3 scale per group of 16 values and a finite positive "
+"`weight_global_scale`. Tensor names must end in `.weight_packed`."
+msgstr "NVFP4 使用打包的 UINT8 权重、E4M3 block scale 和一个全局 scale 张量。权重必须是二维 UINT8 张量，每 16 个值对应一个 E4M3 scale，且 `weight_global_scale` 必须为有限正数。张量名称必须以 `.weight_packed` 结尾。"
+
+#: ../../source/reference/formats.md:49
 msgid "MXFP4 recognition"
 msgstr "MXFP4 识别"
 
-#: ../../source/reference/formats.md:31
-msgid ""
-"An MXFP4 weight must be a two-dimensional byte-sized tensor with a "
-"matching scale row count. The layout must satisfy:"
-msgstr "An MXFP4 权重 必须 be a two-dimensional byte-sized tensor with a 匹配的 缩放 行 数量。 The layout 必须 满足："
-
-#: ../../source/reference/formats.md:37
+#: ../../source/reference/formats.md:55
 msgid ""
 "The logical input dimension is twice the packed byte-column count. A byte"
 " tensor with a scale tensor that does not satisfy these relationships is "
 "not accepted as MXFP4 merely because its dtype looks plausible."
-msgstr "The 逻辑 输入 dimension is twice the 打包 byte-列 数量。 A byte tensor with a 缩放 tensor that does not 满足 these relationships is not 接受的 as MXFP4 merely because its 数据类型 looks plausible。"
+msgstr ""
+"The 逻辑 输入 dimension is twice the 打包 byte-列 数量。 A byte tensor with a 缩放 "
+"tensor that does not 满足 these relationships is not 接受的 as MXFP4 merely "
+"because its 数据类型 looks plausible。"
 
-#: ../../source/reference/formats.md:39
+#: ../../source/reference/formats.md:57
 msgid "Block FP8 recognition"
 msgstr "Block FP8 识别"
 
-#: ../../source/reference/formats.md:41
+#: ../../source/reference/formats.md:59
 msgid ""
 "For a two-dimensional weight with `rows` and `cols`, the E8M0 scale "
 "tensor must contain exactly:"
-msgstr "For a two-dimensional 权重 with `rows` and `cols`， the E8M0 缩放 tensor 必须 contain exactly："
+msgstr ""
+"For a two-dimensional 权重 with `rows` and `cols`， the E8M0 缩放 tensor 必须 "
+"contain exactly："
 
-#: ../../source/reference/formats.md:47
+#: ../../source/reference/formats.md:65
 msgid ""
 "This count includes padding tiles. Dtype alone is not sufficient to "
 "classify a tensor as block FP8."
-msgstr "This 数量 includes 填充 tiles。 数据类型 alone is not sufficient to classify a tensor as 块 FP8。"
+msgstr ""
+"This 数量 includes 填充 tiles。 数据类型 alone is not sufficient to classify a "
+"tensor as 块 FP8。"
 
-#: ../../source/reference/formats.md:49
+#: ../../source/reference/formats.md:67
 msgid "Output schemes"
 msgstr "输出方案"
 
@@ -245,38 +319,45 @@ msgstr "W8A8"
 msgid "Dynamic per-token INT8"
 msgstr "动态 per-token INT8"
 
-#: ../../source/reference/formats.md:59
+#: ../../source/reference/formats.md:77
 msgid ""
 "Quantization reduces weight-related storage only. KV cache, runtime "
 "workspace, communication buffers, graph capture, and framework overhead "
 "do not shrink proportionally with weight bit width."
-msgstr "量化 reduces 权重-related 存储 仅。 KV cache， 运行时 工作区， communication 缓冲区， graph capture， and 框架 开销 do not shrink proportionally with 权重 位 宽度。"
+msgstr ""
+"量化 reduces 权重-related 存储 仅。 KV cache， 运行时 工作区， communication 缓冲区， graph "
+"capture， and 框架 开销 do not shrink proportionally with 权重 位 宽度。"
 
-#: ../../source/reference/formats.md:61
+#: ../../source/reference/formats.md:79
 msgid "compressed-tensors storage"
 msgstr "compressed-tensors 存储"
 
-#: ../../source/reference/formats.md:63
+#: ../../source/reference/formats.md:81
 msgid ""
 "MSE W4A16 and W8A16 use the `compressed-tensors` `pack-quantized` scheme."
 " Packed weights use `torch.int32` storage. The logical weight shape is "
 "recorded separately as an `int64[2]` `<weight>_shape` tensor."
-msgstr "MSE W4A16 and W8A16 use the `compressed-tensors` `pack-quantized` scheme。 打包 权重 use `torch.int32` 存储。 The 逻辑 权重 形状 is 记录 separately as an `int64[2]` `<weight>_shape` tensor。"
+msgstr ""
+"MSE W4A16 and W8A16 use the `compressed-tensors` `pack-quantized` scheme。"
+" 打包 权重 use `torch.int32` 存储。 The 逻辑 权重 形状 is 记录 separately as an "
+"`int64[2]` `<weight>_shape` tensor。"
 
-#: ../../source/reference/formats.md:65
+#: ../../source/reference/formats.md:83
 msgid ""
 "For INT4, signed values are encoded as unsigned nibble codes by adding "
 "`8`. Each `int32` word stores consecutive input values from low to high "
 "order. The packed input dimension is:"
-msgstr "For INT4， 有符号 值 are 编码 as 无符号 nibble codes by adding `8`。 Each `int32` 字 存储 连续 输入 值 from low to high 顺序。 The 打包 输入 dimension is："
+msgstr ""
+"For INT4， 有符号 值 are 编码 as 无符号 nibble codes by adding `8`。 Each `int32` 字 "
+"存储 连续 输入 值 from low to high 顺序。 The 打包 输入 dimension is："
 
-#: ../../source/reference/formats.md:71
+#: ../../source/reference/formats.md:89
 msgid ""
 "The INT4 packed-input constraint also requires `in_features` to be "
 "divisible by `8`."
 msgstr "The INT4 打包-输入 约束 also 需要 `in_features` to be divisible by `8`。"
 
-#: ../../source/reference/formats.md:73
+#: ../../source/reference/formats.md:91
 msgid ""
 "W8A16 uses `int32` uint8b128 packing. Each word contains four byte codes."
 " The physical packed storage may contain more columns than the logical "
@@ -284,26 +365,35 @@ msgid ""
 "The `<weight>_shape` tensor preserves the logical two-dimensional shape "
 "so the runtime can distinguish physical storage from logical dimensions. "
 "MSE W8A16 scales are stored as BF16."
-msgstr "W8A16 使用 `int32` uint8b128 packing。 Each 字 包含 four byte codes。 The 物理 打包 存储 may contain more columns than the 逻辑 输入 dimension when 填充 is 必需。 填充 使用 zero 代码 `128`。 The `<weight>_shape` tensor preserves the 逻辑 two-dimensional 形状 so the 运行时 can distinguish 物理 存储 from 逻辑 维度。 MSE W8A16 scales are stored as BF16。"
+msgstr ""
+"W8A16 使用 `int32` uint8b128 packing。 Each 字 包含 four byte codes。 The 物理 打包 "
+"存储 may contain more columns than the 逻辑 输入 dimension when 填充 is 必需。 填充 使用"
+" zero 代码 `128`。 The `<weight>_shape` tensor preserves the 逻辑 two-"
+"dimensional 形状 so the 运行时 can distinguish 物理 存储 from 逻辑 维度。 MSE W8A16 "
+"scales are stored as BF16。"
 
-#: ../../source/reference/formats.md:75
+#: ../../source/reference/formats.md:93
 msgid "For group quantization, the scale shape is:"
 msgstr "For 分组 量化， the 缩放 形状 is："
 
-#: ../../source/reference/formats.md:81
+#: ../../source/reference/formats.md:99
 msgid "For channel quantization, the scale shape is:"
 msgstr "For channel 量化， the 缩放 形状 is："
 
-#: ../../source/reference/formats.md:87
+#: ../../source/reference/formats.md:105
 msgid ""
 "MSE W8A8 uses the `compressed-tensors` `int-quantized` scheme. The weight"
 " tensor keeps its logical name and uses raw signed `torch.int8` storage. "
 "Its scale is per output channel with shape `[out_features, 1]` and uses "
 "the selected FP32 or BF16 scale dtype. The activation configuration is "
 "dynamic, symmetric, per-token INT8."
-msgstr "MSE W8A8 使用 the `compressed-tensors` `int-quantized` scheme。 The 权重 tensor keeps its 逻辑 name and 使用 raw 有符号 `torch.int8` 存储。 Its 缩放 is per 输出 channel with 形状 `[out_features， 1]` and 使用 the 选中的 FP32 or BF16 缩放 数据类型。 The 激活 配置 is 动态， 对称， per-token INT8。"
+msgstr ""
+"MSE W8A8 使用 the `compressed-tensors` `int-quantized` scheme。 The 权重 "
+"tensor keeps its 逻辑 name and 使用 raw 有符号 `torch.int8` 存储。 Its 缩放 is per 输出"
+" channel with 形状 `[out_features， 1]` and 使用 the 选中的 FP32 or BF16 缩放 数据类型。"
+" The 激活 配置 is 动态， 对称， per-token INT8。"
 
-#: ../../source/reference/formats.md:89
+#: ../../source/reference/formats.md:107
 msgid ""
 "The compressed-tensors configuration in `config.json` identifies the "
 "scheme. A generated compressed-tensors artifact also contains the "
@@ -311,13 +401,18 @@ msgid ""
 "](output-files.md). Per-selector mixed W4A16/W8A8 output uses the `mixed-"
 "precision` top-level format with `pack-quantized` and `int-quantized` "
 "groups."
-msgstr "The compressed-tensors 配置 in `config.json` identifies the scheme。 A generated compressed-tensors 产物 also 包含 the 量化 manifest and execution report 描述 in [output files](output-files.md)。 Per-选择器 mixed W4A16/W8A8 输出 使用 the `mixed-precision` top-level format with `pack-quantized` and `int-quantized` 组。"
+msgstr ""
+"The compressed-tensors 配置 in `config.json` identifies the scheme。 A "
+"generated compressed-tensors 产物 also 包含 the 量化 manifest and execution "
+"report 描述 in [output files](output-files.md)。 Per-选择器 mixed W4A16/W8A8 输出"
+" 使用 the `mixed-precision` top-level format with `pack-quantized` and "
+"`int-quantized` 组。"
 
-#: ../../source/reference/formats.md:91
+#: ../../source/reference/formats.md:109
 msgid "Native GPTQ storage"
 msgstr "原生 GPTQ 存储"
 
-#: ../../source/reference/formats.md:93
+#: ../../source/reference/formats.md:111
 msgid "Native GPTQ uses the following tensor ABI:"
 msgstr "原生 GPTQ 使用 the following tensor ABI："
 
@@ -361,29 +456,44 @@ msgstr "`g_idx`"
 msgid "`int32[in_features]`"
 msgstr "`int32[in_features]`"
 
-#: ../../source/reference/formats.md:102
+#: ../../source/reference/formats.md:120
 msgid "The pack factor is:"
 msgstr "The pack 因子 is："
 
-#: ../../source/reference/formats.md:108
+#: ../../source/reference/formats.md:126
 msgid ""
 "The input and output dimensions must satisfy the corresponding pack-"
 "factor divisibility constraints. AutoGPTQ zero codes use:"
-msgstr "The 输入 and 输出 维度 必须 满足 the corresponding pack-因子 divisibility constraints。 AutoGPTQ zero codes use："
+msgstr ""
+"The 输入 and 输出 维度 必须 满足 the corresponding pack-因子 divisibility "
+"constraints。 AutoGPTQ zero codes use："
 
-#: ../../source/reference/formats.md:114
+#: ../../source/reference/formats.md:132
 msgid ""
 "Native GPTQ and AutoRound remove the original `.weight` tensor and export"
 " the native tensors. AutoRound uses this GPTQ ABI and retains `algorithm:"
 " autoround` provenance in metadata. It does not define a separate "
 "AutoRound storage ABI."
-msgstr "原生 GPTQ and AutoRound 移除 the 原始 `.weight` tensor and 导出 the 原生 tensors。 AutoRound 使用 this GPTQ ABI and retains `algorithm： autoround` 来源 in 元数据。 It does not define a 单独 AutoRound 存储 ABI。"
+msgstr ""
+"原生 GPTQ and AutoRound 移除 the 原始 `.weight` tensor and 导出 the 原生 tensors。 "
+"AutoRound 使用 this GPTQ ABI and retains `algorithm： autoround` 来源 in 元数据。 "
+"It does not define a 单独 AutoRound 存储 ABI。"
 
-#: ../../source/reference/formats.md:116
+#: ../../source/reference/formats.md:134
+msgid ""
+"Selector-local AWQ also uses this GPTQ-compatible ABI for W4/W8 mixtures,"
+" with `algorithm: awq` provenance and per-module `bits`, `group_size`, "
+"and `sym` settings in `flagos_module_quantization`. Calibration still "
+"uses AWQ's scale and clipping searches. AWQ W8 is symmetric; use `--no-"
+"awq-zero-point` when the target runtime also requires symmetric W4."
+msgstr ""
+"选择器局部 AWQ 在 W4/W8 混合量化中也使用该 GPTQ 兼容 ABI，并通过 `algorithm: awq` 记录来源，在 `flagos_module_quantization` 中为各模块设置 `bits`、`group_size` 和 `sym`。校准仍使用 AWQ 的 scale 和 clipping 搜索。AWQ W8 为对称量化；如果目标运行时也要求 W4 对称量化，请使用 `--no-awq-zero-point`。"
+
+#: ../../source/reference/formats.md:140
 msgid "Native AWQ GEMM storage"
 msgstr "原生 AWQ GEMM 存储"
 
-#: ../../source/reference/formats.md:118
+#: ../../source/reference/formats.md:142
 msgid "Native AWQ GEMM uses:"
 msgstr "原生 AWQ GEMM 使用："
 
@@ -399,100 +509,129 @@ msgstr "`[groups, out_features / 8]`"
 msgid "`[groups, out_features]`, normally float16"
 msgstr "`[groups, out_features]`, normally float16"
 
-#: ../../source/reference/formats.md:126
+#: ../../source/reference/formats.md:150
 msgid ""
 "The selected layer's `in_features` must be divisible by the group size, "
 "and `out_features` must be divisible by `8`. AWQ GEMM nibble order is:"
-msgstr "The 选中的 layer's `in_features` 必须 be divisible by the 分组 大小， and `out_features` 必须 be divisible by `8`。 AWQ GEMM nibble 顺序 is："
+msgstr ""
+"The 选中的 layer's `in_features` 必须 be divisible by the 分组 大小， and "
+"`out_features` 必须 be divisible by `8`。 AWQ GEMM nibble 顺序 is："
 
-#: ../../source/reference/formats.md:132
+#: ../../source/reference/formats.md:156
 msgid ""
-"This is not simple consecutive nibble order. Native AWQ exports use "
-"`quant_config.json`. Native GPTQ and AutoRound exports use "
-"`quantize_config.json`."
-msgstr "This is not simple 连续 nibble 顺序。 原生 AWQ exports use `quant_config.json`。 原生 GPTQ and AutoRound exports use `quantize_config.json`。"
+"This is not simple consecutive nibble order. AWQ GEMM exports use "
+"`quant_config.json`. GPTQ-compatible exports, including mixed AWQ and "
+"AutoRound, use `quantize_config.json`."
+msgstr "这不是简单的连续 nibble 顺序。AWQ GEMM 导出使用 `quant_config.json`。GPTQ 兼容导出（包括混合 AWQ 和 AutoRound）使用 `quantize_config.json`。"
 
-#: ../../source/reference/formats.md:134
+#: ../../source/reference/formats.md:158
 msgid "Fused expert naming"
 msgstr "融合专家命名"
 
-#: ../../source/reference/formats.md:136
+#: ../../source/reference/formats.md:160
 msgid ""
 "Fused expert banks may be expanded into loader-facing per-expert names "
 "such as:"
-msgstr "Fused expert banks may be expanded into loader-facing per-expert 名称 such as："
+msgstr ""
+"Fused expert banks may be expanded into loader-facing per-expert 名称 such "
+"as："
 
-#: ../../source/reference/formats.md:143
+#: ../../source/reference/formats.md:167
 msgid ""
 "Do not infer a fused layout from names alone. Use layout recognition, "
 "shape inference, and dry-run output. A fused `gate_up_proj` must be split"
 " along the model-defined output dimension, and the complete gate, up, and"
 " down bank must remain selected as one inference unit."
-msgstr "Do not infer a fused layout from 名称 alone。 Use layout recognition， 形状 推理， and dry-运行 输出。 A fused `gate_up_proj` 必须 be 划分 along the model-defined 输出 dimension， and the 完整 gate， up， and down bank 必须 remain 选中的 as one 推理 unit。"
+msgstr ""
+"Do not infer a fused layout from 名称 alone。 Use layout recognition， 形状 推理，"
+" and dry-运行 输出。 A fused `gate_up_proj` 必须 be 划分 along the model-defined "
+"输出 dimension， and the 完整 gate， up， and down bank 必须 remain 选中的 as one 推理 "
+"unit。"
 
-#: ../../source/reference/formats.md:145
+#: ../../source/reference/formats.md:169
 msgid "Constraints"
 msgstr "约束"
 
-#: ../../source/reference/formats.md:147
+#: ../../source/reference/formats.md:171
 msgid "INT4 packing"
 msgstr "INT4 打包"
 
-#: ../../source/reference/formats.md:149
+#: ../../source/reference/formats.md:173
 msgid "`in_features` must be divisible by `8` for packed INT4 storage."
 msgstr "`in_features` 必须 be divisible by `8` for 打包 INT4 存储。"
 
-#: ../../source/reference/formats.md:150
+#: ../../source/reference/formats.md:174
 msgid ""
 "Group quantization also requires every selected layer's `in_features` to "
 "be divisible by `group_size`."
-msgstr "分组 量化 also 需要 every 选中的 layer's `in_features` to be divisible by `group_size`。"
+msgstr ""
+"分组 量化 also 需要 every 选中的 layer's `in_features` to be divisible by "
+"`group_size`。"
 
-#: ../../source/reference/formats.md:152
+#: ../../source/reference/formats.md:176
 msgid "Strategy constraints"
 msgstr "策略约束"
 
-#: ../../source/reference/formats.md:154
+#: ../../source/reference/formats.md:178
 msgid "Channel strategy must omit `group_size`."
 msgstr "Channel 策略 必须 omit `group_size`。"
 
-#: ../../source/reference/formats.md:155
+#: ../../source/reference/formats.md:179
 msgid "Channel strategy is currently valid for INT8 policies only."
 msgstr "Channel 策略 is 当前 valid for INT8 policies 仅。"
 
-#: ../../source/reference/formats.md:156
+#: ../../source/reference/formats.md:180
 msgid ""
 "W8A16 channel quantization is supported for ordinary Linear, attention, "
 "and shared-expert weights, but cannot be used for routed experts."
-msgstr "W8A16 通道 量化 is supported for 普通 Linear， 注意力， and shared-expert 权重， but cannot be used for routed experts。"
+msgstr ""
+"W8A16 通道 量化 is supported for 普通 Linear， 注意力， and shared-expert 权重， but "
+"cannot be used for routed experts。"
 
-#: ../../source/reference/formats.md:157
+#: ../../source/reference/formats.md:181
 msgid "Routed experts can use group strategy for W4A16 or W8A16."
 msgstr "Routed experts can use 分组 策略 for W4A16 or W8A16。"
 
-#: ../../source/reference/formats.md:158
+#: ../../source/reference/formats.md:182
 msgid ""
 "W8A8 channel routed-MoE quantization is allowed when the full W8A8 "
 "parameter combination is used."
-msgstr "W8A8 channel routed-MoE 量化 is allowed when the full W8A8 parameter combination is used。"
+msgstr ""
+"W8A8 channel routed-MoE 量化 is allowed when the full W8A8 parameter "
+"combination is used。"
 
-#: ../../source/reference/formats.md:160
+#: ../../source/reference/formats.md:184
 msgid "W8A8 fixed parameters"
 msgstr "W8A8 固定参数"
 
-#: ../../source/reference/formats.md:162
+#: ../../source/reference/formats.md:186
 msgid "W8A8 requires exactly:"
 msgstr "W8A8 需要 exactly："
 
-#: ../../source/reference/formats.md:168
+#: ../../source/reference/formats.md:192
 msgid ""
 "Do not pass `--group-size`. W8A8 weights are raw signed INT8 and "
 "activations are dynamic, symmetric, per-token INT8."
-msgstr "Do not pass `--group-size`。 W8A8 权重 are raw 有符号 INT8 and activations are 动态， 对称， per-token INT8。"
+msgstr ""
+"Do not pass `--group-size`。 W8A8 权重 are raw 有符号 INT8 and activations are "
+"动态， 对称， per-token INT8。"
 
-#: ../../source/reference/formats.md:171
+#: ../../source/reference/formats.md:195
 msgid ""
 "A structurally valid storage format does not guarantee a runtime kernel. "
 "Check the target loader and hardware independently."
-msgstr "A structurally valid 存储 format does not guarantee a 运行时 kernel。 Check the 目标 loader and 硬件 独立。"
+msgstr ""
+"A structurally valid 存储 format does not guarantee a 运行时 kernel。 Check the"
+" 目标 loader and 硬件 独立。"
+
+#~ msgid ""
+#~ "An MXFP4 weight must be a two-"
+#~ "dimensional byte-sized tensor with a "
+#~ "matching scale row count. The layout "
+#~ "must satisfy:"
+#~ msgstr ""
+#~ "An MXFP4 权重 必须 be a two-"
+#~ "dimensional byte-sized tensor with a "
+#~ "匹配的 缩放 行 数量。 The layout 必须 "
+#~ "满足："
 

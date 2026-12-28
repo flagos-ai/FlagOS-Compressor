@@ -18,13 +18,12 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   });
 
-  // Rewrite llms.txt banner URLs to match the current RTD version and language.
-  // READTHEDOCS_DATA is injected by RTD on every hosted page.
-  const rtd = typeof READTHEDOCS_DATA !== "undefined" ? READTHEDOCS_DATA : null;
-  if (rtd && rtd.version && rtd.language) {
-    const base = "https://docs.flagos.io/projects/FlagOS-Compressor";
+  // Resolve llms.txt against Sphinx's version-relative content root.
+  const contentRoot = document.documentElement.getAttribute("data-content_root");
+  if (contentRoot) {
+    const llmsUrl = new URL("llms.txt", new URL(contentRoot, window.location.href)).href;
     document.querySelectorAll(".flagos-llms-url").forEach((code) => {
-      code.textContent = `${base}/${rtd.language}/${rtd.version}/llms.txt`;
+      code.textContent = llmsUrl;
     });
   }
 

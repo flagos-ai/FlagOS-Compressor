@@ -155,7 +155,7 @@ Some DeepSeek-V4 compressor or indexer modules are classified specially and do n
 
 ## Handle DeepSeek V4.1
 
-DeepSeek V4.1 (`model_type: deepseek_v41`) source checkpoints use MXFP8 E4M3 weights. The engram embedding layer uses a non-standard block size of `[1, 32]` and is handled automatically. An opt-in vLLM source-format plugin is included under `flagos_compressor.integrations.vllm`.
+DeepSeek V4.1 (`model_type: deepseek_v41`) checkpoints can contain multiple weight layouts. Ordinary two-dimensional weights may use MXFP8 E4M3 with one E8M0 scale per 32 consecutive columns in each row; expert weights may use MXFP4. Engram embedding weights are recognized separately with the model-specific block size `[1, 32]`; when selected for conversion, the current implementation dequantizes them to BF16. An opt-in vLLM source-format plugin is included under `flagos_compressor.integrations.vllm`.
 
 Inspect the checkpoint first to confirm the detected source format:
 
@@ -191,16 +191,16 @@ Inspect first:
 flagos-compressor inspect --input "$MODEL_MIMO"
 ```
 
-For calibrated INT8 export:
+For calibrated W8A16 GPTQ export:
 
 ```bash
 flagos-compressor quantize \
   --input "$MODEL_MIMO" \
-  --output "$MODEL_OUTPUT_ROOT/mimo-linear-int8" \
+  --output "$MODEL_OUTPUT_ROOT/mimo-linear-w8a16-gptq" \
   --select linear \
   --bits 8 \
-  --activation-bits 8 \
-  --strategy channel \
+  --activation-bits 16 \
+  --strategy group \
   --method gptq \
   --calibration-data /data/calibration/prompts.jsonl \
   --calibration-samples 128 \

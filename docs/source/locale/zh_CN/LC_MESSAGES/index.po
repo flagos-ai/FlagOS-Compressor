@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -19,23 +18,28 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
-#: ../../source/index.md:79
+#: ../../source/index.md:105
+msgid "Release notes"
+msgstr "发行说明"
+
+#: ../../source/index.md:113
 msgid "Tutorial"
 msgstr "教程"
 
-#: ../../source/index.md:87 ../../source/index.md:101 ../../source/index.md:119
+#: ../../source/index.md:121 ../../source/index.md:135
+#: ../../source/index.md:153
 msgid "Overview"
 msgstr "概览"
 
-#: ../../source/index.md:87
+#: ../../source/index.md:121
 msgid "Explanation"
 msgstr "说明"
 
-#: ../../source/index.md:101
+#: ../../source/index.md:135
 msgid "How-to guides"
 msgstr "操作指南"
 
-#: ../../source/index.md:119
+#: ../../source/index.md:153
 msgid "Reference"
 msgstr "参考"
 
@@ -44,95 +48,117 @@ msgid "FlagOS-Compressor Documentation"
 msgstr "FlagOS-Compressor 文档"
 
 #: ../../source/index.md:3
+msgid "Using FlagOS-Compressor docs with AI coding assistants"
+msgstr "使用 AI 编程助手阅读 FlagOS-Compressor 文档"
+
+#: ../../source/index.md:6
+msgid ""
+"This documentation supports [llms.txt](https://llmstxt.org/), a standard "
+"for making docs readable by AI tools. Add the URL below to Cursor, "
+"Claude, Copilot, or any tool that accepts a documentation URL:"
+msgstr ""
+"本文档提供 [llms.txt](https://llmstxt.org/) 文件，方便 AI 工具读取。可将下方地址添加到 Cursor、"
+"Claude、Copilot，或其他支持文档 URL 的工具中："
+
+#: ../../source/index.md:16
+msgid "使用 AI 编程助手阅读 FlagOS-Compressor 文档"
+msgstr "使用 AI 编程助手阅读 FlagOS-Compressor 文档"
+
+#: ../../source/index.md:19
+msgid ""
+"本文档提供 [llms.txt](https://llmstxt.org/) 文件，方便 AI 工具读取。可将下面的地址添加到 "
+"Cursor、Claude、Copilot，或其他支持文档 URL 的工具中："
+msgstr ""
+"本文档提供 [llms.txt](https://llmstxt.org/) 文件，方便 AI 工具读取。可将下方地址添加到 Cursor、"
+"Claude、Copilot，或其他支持文档 URL 的工具中："
+
+#: ../../source/index.md:29
 msgid ""
 "FlagOS-Compressor is a checkpoint conversion and quantization tool for "
 "local [Hugging Face](https://huggingface.co/docs) `safetensors` model "
 "directories."
 msgstr ""
-"FlagOS-Compressor 是一个用于转换检查点和量化本地 "
-"[Hugging Face](https://huggingface.co/docs) `safetensors` 模型目录的工具。"
+"FlagOS-Compressor 是一个用于转换检查点和量化本地 [Hugging "
+"Face](https://huggingface.co/docs) `safetensors` 模型目录的工具。"
 
-#: ../../source/index.md:5
+#: ../../source/index.md:31
 msgid ""
 "Use this documentation to install the tool, quantize model weights, "
 "convert checkpoints, calibrate outputs, and validate generated artifacts."
-msgstr ""
-"使用本文档安装工具、量化模型权重、转换检查点、校准输出，并验证生成的产物。"
+msgstr "使用本文档安装工具、量化模型权重、转换检查点、校准输出，并验证生成的产物。"
 
-#: ../../source/index.md:7
+#: ../../source/index.md:33
 msgid "Start here"
 msgstr "从这里开始"
 
-#: ../../source/index.md:14
+#: ../../source/index.md:40
 msgid "Run your first quantization"
 msgstr "执行第一次量化"
 
-#: ../../source/index.md:18
+#: ../../source/index.md:44
 msgid ""
 "Follow one complete inspect -> quantize -> validate path with a local "
 "model directory."
-msgstr ""
-"按照一条完整的检查 -> 量化 -> 验证流程处理本地模型目录。"
+msgstr "按照一条完整的检查 -> 量化 -> 验证流程处理本地模型目录。"
 
-#: ../../source/index.md:21
+#: ../../source/index.md:47
 msgid "Install and prepare the CLI"
 msgstr "安装并准备命令行工具"
 
-#: ../../source/index.md:25
+#: ../../source/index.md:51
 msgid ""
 "Set up dependencies, optional extras, and the command-line entrypoint "
 "before running a job."
-msgstr ""
-"在运行任务前配置依赖、可选扩展和命令行入口。"
+msgstr "在运行任务前配置依赖、可选扩展和命令行入口。"
 
-#: ../../source/index.md:29
+#: ../../source/index.md:55
 msgid "Common workflows"
 msgstr "常见工作流"
 
-#: ../../source/index.md:36
+#: ../../source/index.md:62
 msgid "Quantize weights"
 msgstr "量化权重"
 
-#: ../../source/index.md:40
+#: ../../source/index.md:66
 msgid "Run weight-only quantization with a recipe or explicit CLI options."
 msgstr "使用配方或显式的命令行选项执行仅权重量化。"
 
-#: ../../source/index.md:43
+#: ../../source/index.md:69
 msgid "Calibrate models"
 msgstr "校准模型"
 
-#: ../../source/index.md:47
+#: ../../source/index.md:73
 msgid "Collect calibration data and use it for quantization workflows."
 msgstr "收集校准数据，并将其用于量化工作流。"
 
-#: ../../source/index.md:50
+#: ../../source/index.md:76
 msgid "Select layers"
 msgstr "选择层"
 
-#: ../../source/index.md:54
+#: ../../source/index.md:80
 msgid "Target modules with selectors, regex rules, and policy constraints."
 msgstr "使用选择器、正则表达式规则和策略约束定位模块。"
 
-#: ../../source/index.md:57
+#: ../../source/index.md:83
 msgid "Validate outputs"
 msgstr "验证输出"
 
-#: ../../source/index.md:61
+#: ../../source/index.md:87
 msgid "Check generated artifacts before loading or publishing a compressed model."
 msgstr "在加载或发布压缩模型前检查生成的产物。"
 
-#: ../../source/index.md:64
+#: ../../source/index.md:90
 msgid "Convert FP4 and FP8"
 msgstr "转换 FP4 和 FP8"
 
-#: ../../source/index.md:68
+#: ../../source/index.md:94
 msgid "Convert low-precision checkpoint formats back to BF16 when needed."
 msgstr "根据需要将低精度检查点格式转换回 BF16。"
 
-#: ../../source/index.md:71
+#: ../../source/index.md:97
 msgid "Troubleshoot failures"
 msgstr "排查故障"
 
-#: ../../source/index.md:75
+#: ../../source/index.md:101
 msgid "Recover from common configuration, validation, and model-family issues."
 msgstr "解决常见的配置、验证和模型系列问题。"

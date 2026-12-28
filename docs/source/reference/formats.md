@@ -9,7 +9,7 @@ Use this page to identify checkpoint layouts, quantization schemes, tensor stora
 | BF16 / FP16 / FP32 | Direct selection and quantization | Standard float checkpoint weights |
 | MXFP4 E2M1 + E8M0 | Convert to BF16 or quantize through the recognized layout | Scale groups use the supported MXFP4 layout |
 | Block FP8 + E8M0 | Convert to BF16 or quantize through the recognized layout | Only strict 128 × 128 block layout is recognized |
-| MXFP8 E4M3 + E8M0 | Convert to BF16 through the recognized layout | One E8M0 scale per row group of 32; used in DeepSeek V4.1 and similar checkpoints |
+| MXFP8 E4M3 + E8M0 | Convert to BF16 through the recognized layout | One E8M0 scale per 32 consecutive columns in each ordinary 2D weight row; scale shape `(rows, cols // 32)` |
 | NVFP4 + E4M3 block scale | Convert to BF16 through the recognized layout | Packed UINT8 weights with per-group E4M3 block scale and a global scale tensor |
 | Unknown low-precision layout | Refused | The converter does not guess an ABI |
 | Existing compressed-tensors artifact | Not recommended for re-quantization | Start from the original source checkpoint |
@@ -30,13 +30,17 @@ For a single-file checkpoint, use `model.safetensors` instead of the index and s
 
 ### MXFP8 recognition
 
-MXFP8 uses E4M3 weights with E8M0 row-group scales. The weight must be a two-dimensional E4M3 tensor and its scale must contain exactly one E8M0 value per group of 32 rows:
+MXFP8 uses E4M3 weights with E8M0 scales grouped along the column dimension: each ordinary two-dimensional weight row has one scale for every 32 consecutive columns. For a weight with shape `(rows, cols)`, the scale shape is `(rows, cols // 32)`, and `cols` must be divisible by 32. DeepSeek V4.1 Engram embedding tensors are handled by a separate `[1, 32]` block-layout recognition path; this is not the MXFP8 layout described above. When selected, the current conversion path dequantizes Engram weights to BF16.
 
 ```text
-scale_rows = ceil(weight_rows / 32)
+scale_shape = (rows, cols // 32)
 ```
 
 E8M0 scale code `255` is a reserved NaN and is rejected. The scale tensor must use `uint8` or `float8_e8m0fnu` dtype.
+
+## DeepSeek V4.1 additional layouts
+
+For DeepSeek V4.1, expert weights may use the separate MXFP4 E2M1 + E8M0 layout. Engram embedding tensors have their own `[1, 32]` block-layout recognition path; this is not the MXFP8 layout above. When selected, the current conversion path dequantizes Engram weights to BF16.
 
 ### NVFP4 recognition
 

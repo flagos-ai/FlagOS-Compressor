@@ -17,7 +17,7 @@ Do not use a generated compressed-tensors artifact as the recommended source for
 | Fused MoE | Recognized three-dimensional expert layouts with complete, consistent shape pairs | Use built-in MoE selectors and keep each bank complete |
 | Qwen3.5 MoE | `qwen3_5_moe` and `qwen3_5_moe_text` definitions, including the supported fused expert layout | Confirm layout and counts with inspect and dry-run |
 | DeepSeek-class | MLA-style attention plus MLP or MoE variants, including DeepSeek-V2/V3/V4 calibration structures | Use attention and MoE selectors and verify projection closure |
-| DeepSeek V4.1 | `deepseek_v41` model type; MXFP8 source weights with engram embedding block size `[1, 32]`; opt-in vLLM source-format integration | Use `--select linear` or `--select attention --select moe`; verify with inspect and dry-run |
+| DeepSeek V4.1 | `deepseek_v41` model type; ordinary 2D weights may use MXFP8, expert weights may use MXFP4, and Engram embedding weights are recognized separately with block size `[1, 32]` and dequantized to BF16 when selected; opt-in vLLM source-format integration | Use `--select linear` or `--select attention --select moe`; inspect and dry-run to verify each source layout and the resolved selection |
 | MiMo V2.5 | `mimo_v2` model type; fused QKV checkpoint TP chunks with per-chunk grouped QKV scale layout | Use built-in attention and MoE selectors; MiMo requires explicit calibration input capture |
 | DSV4 fused attention | Fused attention and shared-expert runtime aliases, including `attn.wo_a` handling in per-selector mode | Verify the resolved mixed-precision plan and runtime loader mapping |
 | GLM-4 MoE | Architecture-aware calibrated attention and MoE execution | Verify Transformers model loading and calibration coverage |
