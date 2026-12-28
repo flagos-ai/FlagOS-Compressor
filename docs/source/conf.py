@@ -82,20 +82,6 @@ html_theme_options = {
     "use_download_button": False,
     "use_edit_page_button": True,
     "use_repository_button": True,
-    "announcement": (
-        '<span class="flagos-banner-en">'
-        "This documentation is available for AI agents via llms.txt. "
-        "Give your agent: "
-        '<code class="flagos-llms-url" id="flagos-llms-en">https://docs.flagos.io/projects/FlagOS-Compressor/en/latest/llms.txt</code>'
-        '<button class="flagos-copy-btn" aria-label="Copy URL">Copy</button>'
-        "</span>"
-        '<span class="flagos-banner-zh">'
-        "本文档已支持 AI 智能体读取（llms.txt）。"
-        "将以下地址告知你的智能体："
-        '<code class="flagos-llms-url" id="flagos-llms-zh">https://docs.flagos.io/projects/FlagOS-Compressor/zh-CN/latest/llms.txt</code>'
-        '<button class="flagos-copy-btn" aria-label="复制链接">复制</button>'
-        "</span>"
-    ),
 }
 
 htmlhelp_basename = "FlagOSCompressordoc"
@@ -134,3 +120,6 @@ extlinks = {
 }
 
 suppress_warnings = ["epub.unknown_project_files"]
+# The homepage's sphinx-design cards and llms.txt tip emit these known nodes
+# in the llms.txt Markdown sub-build. Suppress only their node warnings.
+llms_txt_suppress_unknown_node_warnings = ["PassthroughTextElement", "admonition"]

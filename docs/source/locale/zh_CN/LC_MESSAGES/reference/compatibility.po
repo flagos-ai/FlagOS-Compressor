@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -40,13 +39,15 @@ msgid ""
 "The loader supports safetensors checkpoints in either single-file or "
 "indexed-sharded form. It does not accept arbitrary low-precision layouts "
 "or PyTorch `.bin` files. BF16, FP16, and FP32 weights can be selected "
-"directly. Recognized MXFP4 E2M1 with E8M0 scales and strict 128 × 128 "
-"block FP8 with E8M0 scales can be converted to BF16 or processed through "
-"the recognized path. Unknown low-precision layouts are refused. The "
-"documented validation workflow emphasizes indexed sharded checkpoints; "
-"verify single-file behavior in the target code and runtime environment "
-"before relying on it for a release workflow."
-msgstr "The loader 支持 safetensors 检查点 in either single-file or 带索引的-分片的 形式。 It does not accept arbitrary low-precision 布局 or PyTorch `.bin` files。 BF16， FP16， and FP32 权重 can be 选中的 directly。 已识别的 MXFP4 E2M1 with E8M0 scales and strict 128 × 128 块 FP8 with E8M0 scales can be converted to BF16 or processed through the 已识别的 路径。 Unknown low-precision 布局 are 拒绝。 The documented 验证 工作流 emphasizes 带索引的 分片的 检查点； verify single-file behavior in the 目标 代码 and 运行时 环境 before relying on it for a release 工作流。"
+"directly. Recognized MXFP4 E2M1 with E8M0 scales, strict 128 × 128 block "
+"FP8 with E8M0 scales, MXFP8 E4M3 with E8M0 scales, and NVFP4 with E4M3 "
+"block scales can be converted to BF16 or processed through the recognized"
+" path. Unknown low-precision layouts are refused. The documented "
+"validation workflow emphasizes indexed sharded checkpoints; verify "
+"single-file behavior in the target code and runtime environment before "
+"relying on it for a release workflow."
+msgstr ""
+"加载器支持单文件或带索引分片形式的 safetensors 检查点。不接受任意低精度布局或 PyTorch `.bin` 文件。BF16、FP16 和 FP32 权重可直接选择。可识别的 MXFP4 E2M1 + E8M0 scale、严格的 128 × 128 块 FP8 + E8M0 scale、MXFP8 E4M3 + E8M0 scale，以及 NVFP4 + E4M3 block scale 均可转换为 BF16，或通过对应的识别路径处理。未知低精度布局会被拒绝。文档中的验证工作流主要针对带索引分片的检查点；若要用于正式发布流程，请在目标代码和运行时环境中验证单文件输入行为。"
 
 #: ../../source/reference/compatibility.md:9
 msgid ""
@@ -54,7 +55,10 @@ msgid ""
 "source for another quantization run. Start from the original checkpoint "
 "and apply one quantization policy. Keep input and output directories "
 "separate."
-msgstr "Do not use a generated compressed-tensors 产物 as the recommended 源 for another 量化 运行。 Start from the 原始 检查点 and apply one 量化 策略。 Keep 输入 and 输出 目录 单独。"
+msgstr ""
+"Do not use a generated compressed-tensors 产物 as the recommended 源 for "
+"another 量化 运行。 Start from the 原始 检查点 and apply one 量化 策略。 Keep 输入 and 输出 "
+"目录 单独。"
 
 #: ../../source/reference/compatibility.md:11
 msgid "Model-family compatibility"
@@ -132,11 +136,41 @@ msgstr "DeepSeek 类"
 msgid ""
 "MLA-style attention plus MLP or MoE variants, including DeepSeek-V2/V3/V4"
 " calibration structures"
-msgstr "MLA-style 注意力 plus MLP or MoE variants， including DeepSeek-V2/V3/V4 校准 structures"
+msgstr ""
+"MLA-style 注意力 plus MLP or MoE variants， including DeepSeek-V2/V3/V4 校准 "
+"structures"
 
 #: ../../source/reference/compatibility.md
 msgid "Use attention and MoE selectors and verify projection closure"
 msgstr "Use 注意力 and MoE selectors and verify projection closure"
+
+#: ../../source/reference/compatibility.md
+msgid "DeepSeek V4.1"
+msgstr "DeepSeek V4.1"
+
+#: ../../source/reference/compatibility.md
+msgid ""
+"`deepseek_v41` model type; ordinary 2D weights may use MXFP8, expert "
+"weights may use MXFP4, and Engram embedding weights are recognized "
+"separately with block size `[1, 32]` and dequantized to BF16 when "
+"selected; opt-in vLLM source-format integration"
+msgstr "`deepseek_v41` 模型类型；普通二维权重可能使用 MXFP8，专家权重可能使用 MXFP4，Engram embedding 权重则通过 `[1, 32]` block size 单独识别，并在选中时反量化为 BF16；可选的 vLLM 源格式集成"
+
+#: ../../source/reference/compatibility.md
+msgid ""
+"Use `--select linear` or `--select attention --select moe`; inspect and "
+"dry-run to verify each source layout and the resolved selection"
+msgstr "使用 `--select linear` 或 `--select attention --select moe`；通过 inspect 和 dry-run 验证各源布局及解析后的选择结果。"
+
+#: ../../source/reference/compatibility.md
+msgid "MiMo V2.5"
+msgstr "MiMo V2.5"
+
+#: ../../source/reference/compatibility.md
+msgstr "`mimo_v2` 模型类型；融合 QKV 检查点 TP 分块，每个分块使用分组 QKV scale 布局"
+
+#: ../../source/reference/compatibility.md
+msgstr "使用内置 attention 和 MoE 选择器；MiMo 需要显式捕获校准输入。"
 
 #: ../../source/reference/compatibility.md
 msgid "DSV4 fused attention"
@@ -146,7 +180,9 @@ msgstr "DSV4 融合注意力"
 msgid ""
 "Fused attention and shared-expert runtime aliases, including `attn.wo_a` "
 "handling in per-selector mode"
-msgstr "Fused 注意力 and shared-expert 运行时 aliases， including `attn.wo_a` handling in per-选择器 mode"
+msgstr ""
+"Fused 注意力 and shared-expert 运行时 aliases， including `attn.wo_a` handling "
+"in per-选择器 mode"
 
 #: ../../source/reference/compatibility.md
 msgid "Verify the resolved mixed-precision plan and runtime loader mapping"
@@ -172,22 +208,29 @@ msgstr "索引器变体"
 msgid ""
 "Auxiliary `self_attn.indexer` weights and, for some variants, compressor "
 "modules"
-msgstr "Auxiliary `self_attn.indexer` 权重 and， for some variants， compressor modules"
+msgstr ""
+"Auxiliary `self_attn.indexer` 权重 and， for some variants， compressor "
+"modules"
 
 #: ../../source/reference/compatibility.md
 msgid "Exclude unintended indexer weights and inspect special modules"
 msgstr "排除 unintended indexer 权重 and inspect special modules"
 
-#: ../../source/reference/compatibility.md:24
+#: ../../source/reference/compatibility.md:26
 msgid ""
 "Fused Qwen3.5-style expert banks use the logical shape `[num_experts, "
 "out_features, in_features]`. `gate_up_proj` is split along the output "
 "dimension. Other fused three-dimensional banks must not be treated as "
 "Qwen3.5 layouts solely because of a model name. Incomplete or "
 "inconsistent shape pairs are rejected."
-msgstr "Fused Qwen3.5-style expert banks use the 逻辑 形状 `[num_experts， out_features， in_features]`。 `gate_up_proj` is 划分 along the 输出 dimension。 Other fused three-dimensional banks 必须 not be treated as Qwen3.5 布局 solely because of a model name。 Incomplete or inconsistent 形状 pairs are rejected。"
+msgstr ""
+"Fused Qwen3.5-style expert banks use the 逻辑 形状 `[num_experts， "
+"out_features， in_features]`。 `gate_up_proj` is 划分 along the 输出 dimension。"
+" Other fused three-dimensional banks 必须 not be treated as Qwen3.5 布局 "
+"solely because of a model name。 Incomplete or inconsistent 形状 pairs are "
+"rejected。"
 
-#: ../../source/reference/compatibility.md:26
+#: ../../source/reference/compatibility.md:28
 msgid "Quantization compatibility"
 msgstr "量化兼容性"
 
@@ -247,7 +290,9 @@ msgstr "W8A16 通道"
 msgid ""
 "Channel strategy is INT8 only; ordinary Linear, attention, and shared "
 "experts are supported, routed experts require group strategy"
-msgstr "Channel 策略 is INT8 仅； 普通 Linear， 注意力， and shared experts are supported， routed experts require 分组 策略"
+msgstr ""
+"Channel 策略 is INT8 仅； 普通 Linear， 注意力， and shared experts are supported， "
+"routed experts require 分组 策略"
 
 #: ../../source/reference/compatibility.md
 msgid "Channel-wise INT8 weight support"
@@ -282,12 +327,10 @@ msgid "AWQ"
 msgstr "AWQ"
 
 #: ../../source/reference/compatibility.md
-msgid "Calibrated A16, 4-bit, group quantization with zero points"
-msgstr "Calibrated A16， 4-位， 分组 量化 with zero points"
+msgstr "校准式分组 W4A16/W8A16；旧版 AWQ GEMM 要求 W4 和零点。"
 
 #: ../../source/reference/compatibility.md
-msgid "AWQ GEMM loader and matching kernels"
-msgstr "AWQ GEMM loader and 匹配的 kernels"
+msgstr "旧版导出使用 AWQ GEMM；混合导出需要加载器支持 GPTQ 兼容格式、逐模块覆盖以及对应的对称量化设置。"
 
 #: ../../source/reference/compatibility.md
 msgid "AutoRound"
@@ -301,18 +344,14 @@ msgstr "Calibrated A16 分组 量化 with 对称 权重 and GPTQ ABI"
 msgid "GPTQ-compatible loader plus AutoRound provenance handling"
 msgstr "GPTQ-兼容 loader plus AutoRound 来源 handling"
 
-#: ../../source/reference/compatibility.md:39
-msgid ""
-"Method and format are coupled: MSE uses `compressed-tensors`, GPTQ uses "
-"native `gptq`, AWQ uses native `awq`, and AutoRound uses the GPTQ ABI "
-"with AutoRound provenance."
-msgstr "方法 and format are coupled： MSE 使用 `compressed-tensors`， GPTQ 使用 原生 `gptq`， AWQ 使用 原生 `awq`， and AutoRound 使用 the GPTQ ABI with AutoRound 来源。"
-
 #: ../../source/reference/compatibility.md:41
+msgstr "MSE 使用 `compressed-tensors`；GPTQ 和 AutoRound 使用 GPTQ ABI，并记录各自的算法来源。AWQ 在旧版同质量化中使用原生 `awq`，在选择器局部 W4/W8 校准中使用 GPTQ ABI。校准式混合命令和融合约束请参阅[按选择器量化](../how-to/per-selector-quantization.md)。"
+
+#: ../../source/reference/compatibility.md:47
 msgid "Backend compatibility"
 msgstr "后端兼容性"
 
-#: ../../source/reference/compatibility.md:43
+#: ../../source/reference/compatibility.md:49
 msgid "The CLI accepts backend names exposed by the local PyTorch environment."
 msgstr "The CLI accepts 后端 名称 exposed by the 本地 PyTorch 环境。"
 
@@ -364,16 +403,20 @@ msgstr "`musa`"
 msgid "PyTorch MUSA extension environments"
 msgstr "PyTorch MUSA 扩展环境"
 
-#: ../../source/reference/compatibility.md:53
+#: ../../source/reference/compatibility.md:59
 msgid ""
 "CUDA normally resolves the default device to `cuda:0`. Other registered "
 "backend names normally resolve to `<backend>:0` unless `--device` "
 "supplies an explicit identifier. For PPU, DCU, or another vendor "
 "extension, use the actual backend name registered with PyTorch rather "
 "than guessing from the vendor name."
-msgstr "CUDA normally resolves the 默认 设备 to `cuda：0`。 Other 注册的 后端 名称 normally resolve to `<backend>：0` unless `--device` supplies an 显式 标识符。 For PPU， DCU， or another vendor extension， use the actual 后端 name 注册的 with PyTorch rather than guessing from the vendor name。"
+msgstr ""
+"CUDA normally resolves the 默认 设备 to `cuda：0`。 Other 注册的 后端 名称 normally "
+"resolve to `<backend>：0` unless `--device` supplies an 显式 标识符。 For PPU， "
+"DCU， or another vendor extension， use the actual 后端 name 注册的 with PyTorch"
+" rather than guessing from the vendor name。"
 
-#: ../../source/reference/compatibility.md:55
+#: ../../source/reference/compatibility.md:61
 msgid ""
 "Conversion and non-calibrated MSE quantization may warn and perform "
 "operation-level CPU fallback when the requested accelerator is "
@@ -381,53 +424,65 @@ msgid ""
 "available backend and fails rather than silently falling back. Any "
 "fallback is functional evidence only, not evidence of target-device "
 "performance."
-msgstr "转换 and non-calibrated MSE 量化 may warn and perform operation-level CPU 回退 when the requested accelerator is unavailable。 Calibrated GPTQ， AWQ， and AutoRound execution 需要 an available 后端 and fails rather than silently falling back。 Any 回退 is 功能 证据 仅， not 证据 of 目标-设备 性能。"
+msgstr ""
+"转换 and non-calibrated MSE 量化 may warn and perform operation-level CPU 回退 "
+"when the requested accelerator is unavailable。 Calibrated GPTQ， AWQ， and "
+"AutoRound execution 需要 an available 后端 and fails rather than silently "
+"falling back。 Any 回退 is 功能 证据 仅， not 证据 of 目标-设备 性能。"
 
-#: ../../source/reference/compatibility.md:57
+#: ../../source/reference/compatibility.md:63
 msgid "Runtime compatibility"
 msgstr "运行时兼容性"
 
-#: ../../source/reference/compatibility.md:59
+#: ../../source/reference/compatibility.md:65
 msgid "A target runtime must support all of the following:"
 msgstr "A 目标 运行时 必须 support all of the following："
 
-#: ../../source/reference/compatibility.md:61
+#: ../../source/reference/compatibility.md:67
 msgid ""
 "reading the model's `quantization_config` and method-specific metadata "
 "from `config.json`"
-msgstr "reading the model's `quantization_config` and 方法-specific 元数据 from `config.json`"
+msgstr ""
+"reading the model's `quantization_config` and 方法-specific 元数据 from "
+"`config.json`"
 
-#: ../../source/reference/compatibility.md:62
+#: ../../source/reference/compatibility.md:68
 msgid "loading the declared compressed-tensors, GPTQ, AWQ, or AutoRound ABI"
 msgstr "加载 the declared compressed-tensors， GPTQ， AWQ， or AutoRound ABI"
 
-#: ../../source/reference/compatibility.md:63
+#: ../../source/reference/compatibility.md:69
 msgid "executing the required Linear or MoE kernel path, or a verified fallback"
 msgstr "executing the 必需 Linear or MoE kernel 路径， or a verified 回退"
 
-#: ../../source/reference/compatibility.md:64
+#: ../../source/reference/compatibility.md:70
 msgid "mapping the exact model architecture and layer names"
 msgstr "mapping the exact model architecture and layer 名称"
 
-#: ../../source/reference/compatibility.md:65
+#: ../../source/reference/compatibility.md:71
 msgid ""
 "fitting tensor parallelism, KV cache, workspace, communication buffers, "
 "graph capture, and framework overhead into available memory"
-msgstr "fitting tensor parallelism， KV cache， 工作区， communication 缓冲区， graph capture， and 框架 开销 into available 内存"
+msgstr ""
+"fitting tensor parallelism， KV cache， 工作区， communication 缓冲区， graph "
+"capture， and 框架 开销 into available 内存"
 
-#: ../../source/reference/compatibility.md:67
+#: ../../source/reference/compatibility.md:73
 msgid ""
 "`compressed-tensors` describes and stores quantized weights. It does not "
 "provide a kernel for every framework, model, or accelerator. vLLM can "
 "support compressed-tensors for particular combinations, but the exact "
 "vLLM version, model, hardware, and kernel path must be tested."
-msgstr "`compressed-tensors` describes and 存储 quantized 权重。 It does not provide a kernel for every 框架， model， or accelerator。 vLLM can support compressed-tensors for particular combinations， but the exact vLLM version， model， 硬件， and kernel 路径 必须 be tested。"
+msgstr ""
+"`compressed-tensors` describes and 存储 quantized 权重。 It does not provide a"
+" kernel for every 框架， model， or accelerator。 vLLM can support compressed-"
+"tensors for particular combinations， but the exact vLLM version， model， "
+"硬件， and kernel 路径 必须 be tested。"
 
-#: ../../source/reference/compatibility.md:69
+#: ../../source/reference/compatibility.md:75
 msgid "Portability and evidence boundaries"
 msgstr "可移植性和证据边界"
 
-#: ../../source/reference/compatibility.md:71
+#: ../../source/reference/compatibility.md:77
 msgid ""
 "Generated artifacts can be copied between platforms, but each target "
 "platform needs independent loading, accuracy, memory, and performance "
@@ -436,5 +491,30 @@ msgid ""
 "throughput, production readiness, or kernel availability. CUDA generation"
 " success and CPU fallback do not establish deployment support on NVIDIA, "
 "PPU, DCU, or another accelerator."
-msgstr "Generated artifacts can be copied between platforms， but each 目标 platform needs independent 加载， 精度， 内存， and 性能 验证。 `validate` proves structural and 元数据 consistency 仅。 It does not prove 推理 加载， 精度， 内存 capacity， 吞吐量， production readiness， or kernel availability。 CUDA generation success and CPU 回退 do not establish deployment support on NVIDIA， PPU， DCU， or another accelerator。"
+msgstr ""
+"Generated artifacts can be copied between platforms， but each 目标 platform"
+" needs independent 加载， 精度， 内存， and 性能 验证。 `validate` proves structural "
+"and 元数据 consistency 仅。 It does not prove 推理 加载， 精度， 内存 capacity， 吞吐量， "
+"production readiness， or kernel availability。 CUDA generation success and"
+" CPU 回退 do not establish deployment support on NVIDIA， PPU， DCU， or "
+"another accelerator。"
+
+#~ msgid "Calibrated A16, 4-bit, group quantization with zero points"
+#~ msgstr "Calibrated A16， 4-位， 分组 量化 with zero points"
+
+#~ msgid "AWQ GEMM loader and matching kernels"
+#~ msgstr "AWQ GEMM loader and 匹配的 kernels"
+
+#~ msgid ""
+#~ "Method and format are coupled: MSE "
+#~ "uses `compressed-tensors`, GPTQ uses "
+#~ "native `gptq`, AWQ uses native `awq`,"
+#~ " and AutoRound uses the GPTQ ABI "
+#~ "with AutoRound provenance."
+#~ msgstr ""
+#~ "方法 and format are coupled： MSE 使用"
+#~ " `compressed-tensors`， GPTQ 使用 原生 "
+#~ "`gptq`， AWQ 使用 原生 `awq`， and "
+#~ "AutoRound 使用 the GPTQ ABI with "
+#~ "AutoRound 来源。"
 

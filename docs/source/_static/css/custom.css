@@ -495,55 +495,48 @@ div[class*="highlight-"] pre {
   }
 }
 
-/* ── Announcement banner: bilingual llms.txt notice ── */
+/* ── llms.txt tip on the documentation homepage ── */
 
-/* Override sphinx-book-theme announcement bar background */
-.bd-header-announcement {
-  background-color: var(--flagos-primary) !important;
-  color: #fff !important;
-}
-
-html[data-theme="dark"] .bd-header-announcement {
-  background-color: #2a3fa8 !important;
-  color: #eef1f6 !important;
-}
-
-/* Hide both spans by default; show the one matching the page language */
-.flagos-banner-en,
-.flagos-banner-zh {
+.flagos-llms-tip {
   display: none;
+}
+
+:lang(en) .flagos-llms-tip.flagos-banner-en,
+:lang(zh) .flagos-llms-tip.flagos-banner-zh,
+:lang(zh-cn) .flagos-llms-tip.flagos-banner-zh,
+:lang(zh_CN) .flagos-llms-tip.flagos-banner-zh {
+  display: block;
+}
+
+.flagos-llms-banner {
+  display: flex;
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
 }
 
-:lang(en) .flagos-banner-en { display: inline-flex; }
-:lang(zh) .flagos-banner-zh { display: inline-flex; }
-
 .flagos-llms-url {
-  font-size: 0.8rem;
-  padding: 0.1em 0.4em;
+  font-size: 0.85rem;
+  padding: 0.15em 0.45em;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.2);
-  color: inherit;
+  background: var(--flagos-surface-soft, #f3f6fa);
+  color: var(--flagos-text, #263247);
   user-select: all;
   word-break: break-all;
-  border: 1px solid rgba(255, 255, 255, 0.4);
+  border: 1px solid var(--flagos-border-soft, #d5dbe5);
 }
 
 .flagos-copy-btn {
-  font-size: 0.75rem;
-  padding: 0.15em 0.6em;
+  font-size: 0.8rem;
+  padding: 0.2em 0.65em;
   border: 1px solid currentColor;
   border-radius: 4px;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: 0.75;
-  transition: opacity 0.15s;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.flagos-copy-btn:hover { opacity: 1; }
+.flagos-copy-btn:hover { opacity: 0.8; }
 .flagos-copy-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

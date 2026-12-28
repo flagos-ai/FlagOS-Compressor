@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -29,7 +28,7 @@ msgstr "层选择器文档。"
 
 #: ../../source/reference/selectors.md:5
 msgid "Built-in selectors"
-msgstr "Built-in selectors"
+msgstr "内置选择器"
 
 #: ../../source/reference/selectors.md
 msgid "Selector"
@@ -182,22 +181,32 @@ msgid "Use built-in selectors for fused structures."
 msgstr "对融合结构使用内置选择器。"
 
 #: ../../source/reference/selectors.md:123
+msgid "Selector-local mixed quantization"
+msgstr "选择器局部混合量化"
+
+#: ../../source/reference/selectors.md:125
+msgstr "内置选择器可以在一个 `--select` 子句中使用 `SELECTOR=WEIGHT_FORMAT` 语法，指定局部权重格式和激活策略："
+
+#: ../../source/reference/selectors.md:132
+msgstr "每个子句都是自包含的。同一命令中不要将选择器局部子句与传统同质形式的 `--bits` / `--activation-bits` / `--strategy` 混用。完整语法和融合约束请参阅[按选择器量化](../how-to/per-selector-quantization.md)。"
+
+#: ../../source/reference/selectors.md:134
 msgid "Dry-run verification"
 msgstr "试运行验证"
 
-#: ../../source/reference/selectors.md:125
+#: ../../source/reference/selectors.md:136
 msgid "Always verify with dry-run:"
 msgstr "始终使用试运行进行验证："
 
-#: ../../source/reference/selectors.md:139
+#: ../../source/reference/selectors.md:150
 msgid "Verify the following:"
 msgstr "验证以下内容："
 
-#: ../../source/reference/selectors.md:141
+#: ../../source/reference/selectors.md:152
 msgid "Match counts are correct."
 msgstr "匹配数量正确。"
 
-#: ../../source/reference/selectors.md:142
+#: ../../source/reference/selectors.md:153
 msgid "No `selectors did not match` warnings appear."
 msgstr "没有出现 `selectors did not match` 警告。"
 
