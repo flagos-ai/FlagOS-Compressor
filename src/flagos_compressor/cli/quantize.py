@@ -155,12 +155,22 @@ def _run_calibrated(args, policy) -> None:
             release_finished=bool(execution is not None or checkpoints is not None),
         )
         if policy.is_w8a8:
-            save_w8a8(
+            stats = save_w8a8(
                 output_checkpoint, args.output, model, quantized, policy,
                 calibration_blocks=len(batches),
             )
-            logger.info("Done. %s W8A8 exported Linear modules: %d", policy.method.upper(), len(quantized))
+            logger.info("Done.")
+            logger.info("Method: %s", policy.method.upper())
+            logger.info("Strategy: %s", policy.strategy)
+            logger.info("W8A8 scale dtype: %s", policy.scale_dtype)
+            logger.info("W8A8 Linear modules: %d", stats.quantized_linears)
+            logger.info("Explicit RTN fallback modules: %d", stats.fallback_linears)
+            logger.info("Kept tensors: %d", stats.kept)
+            logger.info("Output tensors: %d", stats.output_tensors)
+            logger.info("Calibration blocks: %d", stats.calibration_blocks)
             logger.info("Checkpoint format: %s", policy.format)
+            logger.info("Manifest: %s", Path(args.output) / "quantization_manifest.json")
+            logger.info("Report: %s", Path(args.output) / "quantization_report.json")
             return
         autoround_config = None
         if policy.method == "autoround":

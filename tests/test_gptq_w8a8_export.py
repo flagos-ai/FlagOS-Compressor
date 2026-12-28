@@ -86,10 +86,12 @@ def test_export_calibrated_channel_codes(tmp_path):
         policy, device=torch.device("cpu"),
     )
     checkpoint = prepare_w8a8_output(source, output)
-    save_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
+    stats = save_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
     validation = validate_artifact(output)
     assert validation["valid"], validation["errors"]
     assert validation["int8_tensors"] == 1
+    assert stats.kept == len(model.state_dict()) - 1
+    assert stats.output_tensors == validation["tensors"]
     checkpoint = HfSafetensorsCheckpoint(output)
     name = "model.layers.0.mlp.down_proj"
     assert torch.equal(checkpoint.load_tensor("lm_head.weight"),
@@ -147,9 +149,11 @@ def test_channel_rtn_and_coverage_survive_export(tmp_path):
         [("layers.0", layer)], [((torch.randn(1, 6, 8),), {})], policy,
         device=torch.device("cpu"), report_path=output / "calibration_report.json",
     )
-    save_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
+    stats = save_w8a8(checkpoint, output, model, result, policy, calibration_blocks=1)
     coverage = json.loads((output / "calibration_report.json").read_text())
     assert coverage["effective_method"] == "gptq+rtn" and coverage["fallback_modules"] == 3
+    assert stats.quantized_linears == len(result)
+    assert stats.fallback_linears == coverage["fallback_modules"]
     checkpoint = HfSafetensorsCheckpoint(output)
     for name, entry in result.items():
         if entry.algorithm == "rtn":

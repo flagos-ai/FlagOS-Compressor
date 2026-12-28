@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
@@ -23,6 +23,34 @@ from flagos_compressor.formats.compressed_tensors import CompressedTensorsW8A8Ch
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 from flagos_compressor.packing.autogptq import AutoGPTQPacked
 from flagos_compressor.quantizers.w8a8 import valid_channel_scales
+
+
+@dataclass(frozen=True)
+class CalibratedExportStats:
+    """Count exported modules and serialized tensor names, including aliases."""
+
+    quantized_linears: int
+    fallback_linears: int
+    kept: int
+    output_tensors: int
+    calibration_blocks: int
+
+    @classmethod
+    def from_export(
+        cls,
+        quantized: dict[str, NativeQuantizedLayer],
+        *,
+        kept: int,
+        output_tensors: int,
+        calibration_blocks: int,
+    ) -> CalibratedExportStats:
+        return cls(
+            quantized_linears=len(quantized),
+            fallback_linears=sum(layer.algorithm == "rtn" for layer in quantized.values()),
+            kept=kept,
+            output_tensors=output_tensors,
+            calibration_blocks=calibration_blocks,
+        )
 
 
 def _quantized_tensors(
@@ -47,17 +75,26 @@ def _quantized_tensors(
     return tensors
 
 
-def _state_for_export(
+def _export_state_and_kept(
     model: nn.Module,
     quantized: dict[str, NativeQuantizedLayer],
-) -> dict[str, torch.Tensor]:
+) -> tuple[dict[str, torch.Tensor], int]:
     removed = {f"{prefix}.weight" for prefix in quantized}
     state = {
         name: tensor.detach().cpu()
         for name, tensor in model.state_dict().items()
         if name not in removed and tensor.device.type != "meta"
     }
-    state.update(_quantized_tensors(quantized))
+    generated = _quantized_tensors(quantized)
+    state.update(generated)
+    return state, len(state) - len(generated)
+
+
+def _state_for_export(
+    model: nn.Module,
+    quantized: dict[str, NativeQuantizedLayer],
+) -> dict[str, torch.Tensor]:
+    state, _ = _export_state_and_kept(model, quantized)
     return state
 
 
@@ -285,7 +322,7 @@ def save_w8a8(
     policy: QuantizationPolicy,
     *,
     calibration_blocks: int,
-) -> None:
+) -> CalibratedExportStats:
     from flagos_compressor.core.executor import write_compressed_tensors_metadata
 
     if not quantized:
@@ -311,21 +348,29 @@ def save_w8a8(
         model_dtype=dtype_name(model_dtype),
         dtype_path=dtype_path,
     )
-    state = _state_for_export(model, quantized)
+    state, kept = _export_state_and_kept(model, quantized)
     split = _write_state_dict_shards(checkpoint, state, output, "model{suffix}.safetensors", "5GB")
     # The index counts serialized tensors, including both names of a tied weight.
     total_size = sum(t.numel() * t.element_size() for t in state.values())
     checkpoint.write_index(output, split.tensor_to_filename, total_size=total_size)
+    stats = CalibratedExportStats.from_export(
+        quantized,
+        kept=kept,
+        output_tensors=len(split.tensor_to_filename),
+        calibration_blocks=calibration_blocks,
+    )
     report = {
-        "method": policy.method, "format": "compressed-tensors", "quantized_linears": len(quantized),
-        "fallback_linears": sum(layer.algorithm == "rtn" for layer in quantized.values()),
+        "method": policy.method, "format": "compressed-tensors",
+        "quantized_linears": stats.quantized_linears,
+        "fallback_linears": stats.fallback_linears,
         "weight_zero_point": 0, "activation_zero_point": 0,
         "group_size": "full input width per output channel",
         "calibration": _calibration_metadata(policy.calibration),
-        "calibration_blocks": calibration_blocks,
+        "calibration_blocks": stats.calibration_blocks,
     }
     (output / "quantization_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     (output / "_INCOMPLETE").unlink()
+    return stats
 
 
 def save_native_quantized_model(

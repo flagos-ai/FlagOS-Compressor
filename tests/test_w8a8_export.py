@@ -125,6 +125,41 @@ def test_w8a8_export_excludes_calibration_data(
 
 
 @pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
+@pytest.mark.parametrize("scale_dtype,expected_dtype", [("fp32", "float32"), ("bf16", "bfloat16")])
+def test_w8a8_export_summary(tmp_path, llama_source, caplog, method, scale_dtype, expected_dtype):
+    output = tmp_path / "output"
+    _quantize(llama_source, output, method, ["sample"], scale_dtype)
+
+    report = json.loads((output / "quantization_report.json").read_text())
+    weights = load_file(output / "model.safetensors")
+    kept = sum(
+        tensor.dtype != torch.int8 and not name.endswith(".weight_scale")
+        for name, tensor in weights.items()
+    )
+    assert report["quantized_linears"] == 14
+    assert report["fallback_linears"] == 0
+    assert "kept" not in report and "output_tensors" not in report
+    messages = [
+        record.getMessage() for record in caplog.records
+        if record.name == "flagos_compressor.cli.quantize"
+    ]
+    assert messages == [
+        "Done.",
+        f"Method: {method.upper()}",
+        "Strategy: channel",
+        f"W8A8 scale dtype: {expected_dtype}",
+        "W8A8 Linear modules: 14",
+        "Explicit RTN fallback modules: 0",
+        f"Kept tensors: {kept}",
+        f"Output tensors: {len(weights)}",
+        "Calibration blocks: 1",
+        "Checkpoint format: compressed-tensors",
+        f"Manifest: {output / 'quantization_manifest.json'}",
+        f"Report: {output / 'quantization_report.json'}",
+    ]
+
+
+@pytest.mark.parametrize("method", ["gptq", "awq", "autoround"])
 def test_w8a8_export_preserves_fp32_model_dtype(tmp_path, llama_source, method):
     output = tmp_path / "output"
     _quantize(llama_source, output, method, ["sample"])
@@ -420,7 +455,7 @@ def test_autoround_rejects_nonfinite_learned_codes(tmp_path, llama_source, monke
 
 
 @pytest.mark.parametrize("bad_scale", [float("nan"), float("inf"), 0., -1.])
-def test_invalid_scale_aborts_export(tmp_path, llama_source, monkeypatch, bad_scale):
+def test_invalid_scale_aborts_export(tmp_path, llama_source, monkeypatch, bad_scale, caplog):
     save = native_quantized.save_w8a8
 
     def corrupt_scale(checkpoint, destination, model, quantized, policy, **kwargs):
@@ -431,6 +466,7 @@ def test_invalid_scale_aborts_export(tmp_path, llama_source, monkeypatch, bad_sc
     output = tmp_path / "output"
     with pytest.raises(ValueError, match=LAST_PROJECTION + ".weight_scale"):
         _quantize(llama_source, output, "gptq", ["sample"])
+    assert "Done." not in caplog.messages
     assert (output / "_INCOMPLETE").is_file()
     assert not validate_artifact(output)["valid"]
 
