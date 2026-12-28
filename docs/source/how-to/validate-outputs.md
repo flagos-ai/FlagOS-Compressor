@@ -48,7 +48,7 @@ quantization_report.json
 tokenizer files when present
 ```
 
-GPTQ W8A8 and AutoRound W8A8 use the compressed-tensors layout. GPTQ A16 or AutoRound A16 output normally contains `config.json`, `quantize_config.json`, native GPTQ tensors and shards, and a native index or single-file weight file when emitted. Native AWQ output normally contains `config.json`, `quant_config.json`, native AWQ tensors and shards, and a native index or single-file weight file when emitted. BF16 conversion can contain `conversion_report.json`.
+GPTQ, AWQ, and AutoRound W8A8 use the compressed-tensors layout. GPTQ A16, AutoRound A16, or GPTQ-compatible AWQ A16 output normally contains `config.json`, `quantize_config.json`, native GPTQ tensors and shards, and a native index or single-file weight file when emitted. Native AWQ output normally contains `config.json`, `quant_config.json`, native AWQ tensors and shards, and a native index or single-file weight file when emitted. BF16 conversion can contain `conversion_report.json`.
 
 ```{warning}
 Do not publish or copy only the `.safetensors` files. Keep configuration, index or single-file weights, method metadata, quantization metadata, and supporting tokenizer files when they are present.

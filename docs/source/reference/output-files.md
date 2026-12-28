@@ -37,11 +37,11 @@ When per-selector policies produce mixed W4A16/W8A8 output, `config.json` uses t
 
 `quantization_manifest.json` records quantized weights, scales, bit widths, logical shapes, storage shapes, and storage formats. `quantization_report.json` records processing counts, execution time, requested and actual backends, CPU fallback occurrences, operation events, and fallback reasons.
 
-GPTQ W8A8 and AutoRound W8A8 use this compressed-tensors layout and also emit `calibration_report.json`. The manifest records the calibration algorithm in `algorithm.name`.
+GPTQ, AWQ, and AutoRound W8A8 use this compressed-tensors layout and also emit `calibration_report.json`. The manifest records the calibration algorithm in `algorithm.name`.
 
-## Native GPTQ and AutoRound A16 output
+## GPTQ-compatible A16 output
 
-GPTQ A16 and AutoRound A16 use the GPTQ tensor ABI rather than the compressed-tensors manifest contract. Their primary files are:
+GPTQ A16, AutoRound A16, and GPTQ-compatible AWQ A16 use the GPTQ tensor ABI rather than the compressed-tensors manifest contract. Their primary files are:
 
 ```text
 output-directory/
@@ -127,7 +127,7 @@ quantization_report.json
 tokenizer files
 ```
 
-For GPTQ A16 or AutoRound A16, preserve `config.json`, `quantize_config.json`, the native index or single-file weights, native shards, and tokenizer files when present. For native AWQ, preserve `config.json`, `quant_config.json`, native weights, and tokenizer files when present. For BF16 conversion, preserve `conversion_report.json` when emitted.
+For GPTQ A16, AutoRound A16, or GPTQ-compatible AWQ A16, preserve `config.json`, `quantize_config.json`, the native index or single-file weights, native shards, and tokenizer files when present. For native AWQ, preserve `config.json`, `quant_config.json`, native weights, and tokenizer files when present. For BF16 conversion, preserve `conversion_report.json` when emitted.
 
 ## Size comparison
 
@@ -151,7 +151,7 @@ du -sh \
 | `quantization_manifest.json` | JSON | Compressed-tensors quantization metadata |
 | `quantization_report.json` | JSON | Compressed-tensors processing report |
 | `conversion_report.json` | JSON | BF16 conversion report when emitted |
-| `quantize_config.json` | JSON | GPTQ A16 or AutoRound A16 configuration |
+| `quantize_config.json` | JSON | GPTQ A16, AutoRound A16, or GPTQ-compatible AWQ A16 configuration |
 | `quant_config.json` | JSON | Native AWQ configuration |
 | `tokenizer.json` | JSON | Tokenizer data when present |
 | `tokenizer_config.json` | JSON | Tokenizer settings when present |

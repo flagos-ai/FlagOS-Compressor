@@ -133,7 +133,7 @@ Run structural validation first:
 flagos-compressor validate --input "$OUTPUT"
 ```
 
-GPTQ W8A8 and AutoRound W8A8 use the compressed-tensors manifest and report. Native GPTQ A16, AWQ, and AutoRound A16 exports are checked through their native configuration and tensors. They do not use the compressed-tensors manifest/report contract in the same way. Then run runtime loading and task-level quality checks in the target inference framework.
+GPTQ, AWQ, and AutoRound W8A8 use the compressed-tensors manifest and report. Native GPTQ A16, GPTQ-compatible AWQ A16, native AWQ A16, and AutoRound A16 exports are checked through their native configuration and tensors. They do not use the compressed-tensors manifest/report contract in the same way. Then run runtime loading and task-level quality checks in the target inference framework.
 
 ## Fallbacks
 

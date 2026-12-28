@@ -29,7 +29,9 @@ flagos-compressor inspect --input "$INPUT_MODEL"
 | GPTQ | `--method gptq --format gptq` or inferred format | calibrated GPTQ-compatible export |
 | GPTQ W8A8 | `--recipe examples/recipes/gptq-w8a8.yaml` with calibration data | calibrated channel weights in compressed-tensors format |
 | AWQ | `--method awq`; add `--format gptq` for W8A16 | calibrated W4A16 GEMM or GPTQ-compatible W8A16 export |
+| AWQ W8A8 | `--recipe examples/recipes/awq-w8a8.yaml` with calibration data | calibrated channel weights in compressed-tensors format |
 | AutoRound | `--method autoround` | calibrated AutoRound workflow |
+| AutoRound W8A8 | `--recipe examples/recipes/autoround-w8a8.yaml` with calibration data | calibrated channel weights in compressed-tensors format |
 
 ```{important}
 For W8A8, do not pass `--group-size`. Use `--bits 8 --activation-bits 8 --strategy channel`.

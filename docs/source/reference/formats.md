@@ -84,7 +84,7 @@ For channel quantization, the scale shape is:
 [out_features, 1]
 ```
 
-MSE, GPTQ, and AutoRound W8A8 use the `compressed-tensors` `int-quantized` scheme. The weight tensor keeps its logical name and uses raw signed `torch.int8` storage. Its scale is per output channel with shape `[out_features, 1]` and uses the selected FP32 or BF16 scale dtype. The activation configuration is dynamic, symmetric, per-token INT8.
+MSE, GPTQ, AWQ, and AutoRound W8A8 use the `compressed-tensors` `int-quantized` scheme. The weight tensor keeps its logical name and uses raw signed `torch.int8` storage. Its scale is per output channel with shape `[out_features, 1]` and uses the selected FP32 or BF16 scale dtype. The activation configuration is dynamic, symmetric, per-token INT8.
 
 The compressed-tensors configuration in `config.json` identifies the scheme. A generated compressed-tensors artifact also contains the quantization manifest and execution report described in [output files](output-files.md). Per-selector mixed W4A16/W8A8 output uses the `mixed-precision` top-level format with `pack-quantized` and `int-quantized` groups.
 
