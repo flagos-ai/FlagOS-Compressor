@@ -494,3 +494,49 @@ div[class*="highlight-"] pre {
     border-radius: var(--flagos-radius);
   }
 }
+
+/* ── llms.txt tip on the documentation homepage ── */
+
+.flagos-llms-tip {
+  display: none;
+}
+
+:lang(en) .flagos-llms-tip.flagos-banner-en,
+:lang(zh) .flagos-llms-tip.flagos-banner-zh,
+:lang(zh-cn) .flagos-llms-tip.flagos-banner-zh,
+:lang(zh_CN) .flagos-llms-tip.flagos-banner-zh {
+  display: block;
+}
+
+.flagos-llms-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.flagos-llms-url {
+  font-size: 0.85rem;
+  padding: 0.15em 0.45em;
+  border-radius: 4px;
+  background: var(--flagos-surface-soft, #f3f6fa);
+  color: var(--flagos-text, #263247);
+  user-select: all;
+  word-break: break-all;
+  border: 1px solid var(--flagos-border-soft, #d5dbe5);
+}
+
+.flagos-copy-btn {
+  font-size: 0.8rem;
+  padding: 0.2em 0.65em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.flagos-copy-btn:hover { opacity: 0.8; }
+.flagos-copy-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

@@ -9,7 +9,7 @@ from __future__ import annotations
 project = "FlagOS-Compressor Documentation"
 copyright = "2026, FlagOS Community"
 author = "FlagOS Community"
-release = "0.1.0"
+release = "0.2.0"
 
 # -- General configuration ---------------------------------------------------
 
@@ -21,6 +21,7 @@ extensions = [
     "sphinx.ext.extlinks",
     "sphinx.ext.intersphinx",
     "sphinxext.opengraph",
+    "sphinx_llm.txt",
 ]
 
 templates_path = ["_templates"]
@@ -55,6 +56,16 @@ myst_heading_anchors = 2
 language = "en"
 locale_dirs = ["locale/"]
 gettext_compact = False
+
+# -- LLMs.txt ----------------------------------------------------------------
+
+llms_txt_description = (
+    "FlagOS-Compressor is a checkpoint conversion and quantization tool "
+    "for local Hugging Face safetensors model directories. "
+    "It supports BF16 conversion, INT4/INT8 weight quantization, "
+    "calibrated quantization (GPTQ, AWQ, AutoRound), and output validation."
+)
+llms_txt_build_parallel = True
 
 # -- HTML output -------------------------------------------------------------
 
@@ -109,3 +120,6 @@ extlinks = {
 }
 
 suppress_warnings = ["epub.unknown_project_files"]
+# The homepage's sphinx-design cards and llms.txt tip emit these known nodes
+# in the llms.txt Markdown sub-build. Suppress only their node warnings.
+llms_txt_suppress_unknown_node_warnings = ["PassthroughTextElement", "admonition"]

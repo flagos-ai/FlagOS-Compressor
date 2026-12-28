@@ -26,7 +26,8 @@ flagos-compressor convert [OPTIONS]
 | `--to` | `bf16` | `bf16` | Output dtype. BF16 is currently the only accepted value |
 | `--dry-run` | flag | false | Print the conversion plan without writing weights |
 | `--backend` | string | `cpu` | PyTorch backend, such as `cpu`, `cuda`, `npu`, `mlu`, or `musa` |
-| `--device` | string | backend default | Optional device identifier, such as `cuda:0` |
+| `--device` | string | backend default | Optional device identifier, such as `cuda:0`. Mutually exclusive with `--devices` |
+| `--devices` | space-separated list | none | Parallel shard execution on these devices, e.g. `--backend cuda --devices 0,1,2,3` or `--devices cuda:0 cuda:1`. Mutually exclusive with `--device` |
 
 Example:
 
@@ -169,7 +170,8 @@ imported values.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `--backend` | string | `cpu` | Backend name exposed by the local PyTorch environment |
-| `--device` | string | backend default | Device identifier |
+| `--device` | string | backend default | Device identifier. Mutually exclusive with `--devices` |
+| `--devices` | space-separated list | none | Parallel shard execution on these devices. Supports MSE quantization only; calibrated methods require `--device`. Mutually exclusive with `--device` |
 
 The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other registered PyTorch device extensions may be used with their actual backend name. An unavailable accelerator can trigger CPU fallback in the non-calibrated execution path. Treat fallback as functional evidence, not target-device performance evidence.
 
@@ -199,6 +201,19 @@ flagos-compressor quantize \
   --strategy channel \
   --scale-dtype bf16 \
   --backend cuda
+```
+
+```bash
+flagos-compressor quantize \
+  --input /data/model \
+  --output /data/output \
+  --select linear \
+  --bits 4 \
+  --activation-bits 16 \
+  --strategy group \
+  --group-size 32 \
+  --backend cuda \
+  --devices cuda:0 cuda:1 cuda:2 cuda:3
 ```
 
 ## `inspect`

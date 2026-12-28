@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -25,9 +24,9 @@ msgstr "处理模型家族"
 
 #: ../../source/how-to/handle-model-families.md:3
 msgid ""
-"Use model-family checks to choose safe selectors, quantization schemes, and "
-"validation scope for Dense, MoE, DeepSeek-class, and special checkpoint "
-"layouts."
+"Use model-family checks to choose safe selectors, quantization schemes, "
+"and validation scope for Dense, MoE, DeepSeek-class, and special "
+"checkpoint layouts."
 msgstr "使用模型家族检查，为 Dense、MoE、DeepSeek 类以及特殊 checkpoint 布局选择安全的选择器、量化方案和验证范围。"
 
 #: ../../source/how-to/handle-model-families.md:5
@@ -146,9 +145,9 @@ msgstr "仅注意力的通道权重量化测试"
 
 #: ../../source/how-to/handle-model-families.md:41
 msgid ""
-"W8A16 channel is valid for ordinary Dense Linear and attention weights. It "
-"is not valid for routed MoE weights. Dense models should not report routed "
-"expert counts during inspection."
+"W8A16 channel is valid for ordinary Dense Linear and attention weights. "
+"It is not valid for routed MoE weights. Dense models should not report "
+"routed expert counts during inspection."
 msgstr ""
 "W8A16 channel 适用于普通 Dense Linear 和注意力权重。它不适用于路由 MoE 权重。Dense "
 "模型在检查时不应报告路由专家数量。"
@@ -175,9 +174,9 @@ msgstr "对于路由专家加注意力："
 
 #: ../../source/how-to/handle-model-families.md:91
 msgid ""
-"Do not use a manual regex to select only part of a fused expert bank. Gate, "
-"up, and down projections in a fused expert module must be selected together."
-" Do not select only part of a routed expert bank."
+"Do not use a manual regex to select only part of a fused expert bank. "
+"Gate, up, and down projections in a fused expert module must be selected "
+"together. Do not select only part of a routed expert bank."
 msgstr "不要使用手写正则只选择融合专家权重组的一部分。融合专家模块中的 gate、up 和 down 投影必须一起选择。不要只选择路由专家权重组的一部分。"
 
 #: ../../source/how-to/handle-model-families.md:94
@@ -186,8 +185,8 @@ msgstr "处理 Qwen3.5 MoE 模型"
 
 #: ../../source/how-to/handle-model-families.md:96
 msgid ""
-"The implementation recognizes the Qwen3.5 MoE model types `qwen3_5_moe` and "
-"`qwen3_5_moe_text`, with model classes such as "
+"The implementation recognizes the Qwen3.5 MoE model types `qwen3_5_moe` "
+"and `qwen3_5_moe_text`, with model classes such as "
 "`Qwen3_5MoeForConditionalGeneration` and `Qwen3_5MoeForCausalLM`."
 msgstr ""
 "该实现可识别 Qwen3.5 MoE 模型类型 `qwen3_5_moe` 和 `qwen3_5_moe_text`，以及 "
@@ -199,9 +198,10 @@ msgstr "受支持的融合专家权重组具有如下逻辑形状："
 
 #: ../../source/how-to/handle-model-families.md:104
 msgid ""
-"`gate_up_proj` is split along the output dimension. Fused W8A8 banks may be "
-"expanded to loader-facing names such as `experts.<id>.<projection>.weight` "
-"and `experts.<id>.<projection>.weight_scale`. Do not infer this layout from "
+"`gate_up_proj` is split along the output dimension. Fused W8A8 banks may "
+"be expanded to loader-facing names such as "
+"`experts.<id>.<projection>.weight` and "
+"`experts.<id>.<projection>.weight_scale`. Do not infer this layout from "
 "the model name alone. Confirm layout recognition, shape inference, and "
 "complete bank counts in `inspect` and dry-run output. Unknown or "
 "inconsistent fused layouts must be rejected rather than guessed."
@@ -217,8 +217,8 @@ msgstr "处理 DeepSeek 类模型"
 
 #: ../../source/how-to/handle-model-families.md:108
 msgid ""
-"DeepSeek-class models may include MLA-style attention names and standard or "
-"fused expert layouts. Recognized projection leaves can include:"
+"DeepSeek-class models may include MLA-style attention names and standard "
+"or fused expert layouts. Recognized projection leaves can include:"
 msgstr "DeepSeek 类模型可能包含 MLA 风格的注意力名称以及标准或融合专家布局。可识别的投影叶节点可能包括："
 
 #: ../../source/how-to/handle-model-families.md:110
@@ -251,9 +251,9 @@ msgstr ""
 
 #: ../../source/how-to/handle-model-families.md:117
 msgid ""
-"These projection leaves are recognized by the classifier, but model-specific"
-" support is determined by `inspect` and the dry-run plan. Treat those "
-"outputs as authoritative for an unfamiliar DeepSeek variant."
+"These projection leaves are recognized by the classifier, but model-"
+"specific support is determined by `inspect` and the dry-run plan. Treat "
+"those outputs as authoritative for an unfamiliar DeepSeek variant."
 msgstr "这些投影叶节点会被分类器识别，但模型专用支持由 `inspect` 和空运行计划决定。对于不熟悉的 DeepSeek 变体，请以这些输出为准。"
 
 #: ../../source/how-to/handle-model-families.md:121
@@ -264,12 +264,13 @@ msgstr "使用内置选择器，而不是只选择 MLA 对的一半："
 msgid ""
 "Two-dimensional routed expert banks may use names such as "
 "`experts.<id>.gate_proj`, `up_proj`, and `down_proj`, or `w1`, `w2`, and "
-"`w3`. The complete gate/up/down set and every selected expert must remain "
-"closed. Fused attention units and fused expert banks must be selected as "
-"complete inference units."
+"`w3`. The complete gate/up/down set and every selected expert must remain"
+" closed. Fused attention units and fused expert banks must be selected as"
+" complete inference units."
 msgstr ""
-"二维路由专家权重组可能使用 `experts.<id>.gate_proj`、`up_proj` 和 `down_proj`，或 `w1`、`w2` 和"
-" `w3` 等名称。完整的 gate/up/down 集合以及每个被选中的专家都必须保持闭合。融合注意力单元和融合专家权重组必须作为完整推理单元被选择。"
+"二维路由专家权重组可能使用 `experts.<id>.gate_proj`、`up_proj` 和 `down_proj`，或 "
+"`w1`、`w2` 和 `w3` 等名称。完整的 gate/up/down "
+"集合以及每个被选中的专家都必须保持闭合。融合注意力单元和融合专家权重组必须作为完整推理单元被选择。"
 
 #: ../../source/how-to/handle-model-families.md:138
 msgid ""
@@ -279,48 +280,110 @@ msgstr "某些 DeepSeek 变体包含 `self_attn.indexer`。可以通过以下方
 
 #: ../../source/how-to/handle-model-families.md:154
 msgid ""
-"Some DeepSeek-V4 compressor or indexer modules are classified specially and "
-"do not become ordinary linear selections. Always use dry-run output to "
-"verify the actual set."
+"Some DeepSeek-V4 compressor or indexer modules are classified specially "
+"and do not become ordinary linear selections. Always use dry-run output "
+"to verify the actual set."
 msgstr ""
 "某些 DeepSeek-V4 compressor 或 indexer 模块会被特殊分类，不会成为普通 linear "
 "选择。始终使用空运行输出验证实际集合。"
 
 #: ../../source/how-to/handle-model-families.md:156
+msgid "Handle DeepSeek V4.1"
+msgstr "处理 DeepSeek V4.1 模型"
+
+#: ../../source/how-to/handle-model-families.md:158
+msgid ""
+"DeepSeek V4.1 (`model_type: deepseek_v41`) checkpoints can contain "
+"multiple weight layouts. Ordinary two-dimensional weights may use MXFP8 "
+"E4M3 with one E8M0 scale per 32 consecutive columns in each row; expert "
+"weights may use MXFP4. Engram embedding weights are recognized separately"
+" with the model-specific block size `[1, 32]`; when selected for "
+"conversion, the current implementation dequantizes them to BF16. An opt-"
+"in vLLM source-format plugin is included under "
+"`flagos_compressor.integrations.vllm`."
+msgstr ""
+"DeepSeek V4.1（`model_type: deepseek_v41`）检查点可能包含多种权重布局。普通二维权重可采用 MXFP8 E4M3，每行每连续 32 列使用一个 E8M0 scale；专家权重可能采用 MXFP4。Engram embedding 权重通过专用的 `[1, 32]` block size 单独识别；选中转换时，当前实现会将其反量化为 BF16。`flagos_compressor.integrations.vllm` 中提供了一个可选的 vLLM 源格式插件。"
+
+#: ../../source/how-to/handle-model-families.md:160
+msgid "Inspect the checkpoint first to confirm the detected source format:"
+msgstr "先检查检查点，确认检测到的源格式："
+
+#: ../../source/how-to/handle-model-families.md:166
+msgid "Then run a dry-run with built-in selectors:"
+msgstr "然后使用内置选择器运行 dry-run："
+
+#: ../../source/how-to/handle-model-families.md:180
+msgid ""
+"Indexer and compressor modules in V4.1 are classified specially. Verify "
+"the resolved selection set in dry-run output before writing weights."
+msgstr "V4.1 中的 indexer 和 compressor 模块会被特殊分类。写入权重前，请在 dry-run 输出中确认解析后的选择集合。"
+
+#: ../../source/how-to/handle-model-families.md:182
+msgid "Handle MiMo V2.5"
+msgstr "处理 MiMo V2.5 模型"
+
+#: ../../source/how-to/handle-model-families.md:184
+msgid ""
+"MiMo V2.5 (`model_type: mimo_v2`) source checkpoints store fused QKV "
+"weights as independently padded checkpoint TP chunks with grouped QKV "
+"scale layouts. The decoder layer structure differs from standard "
+"Transformers models; the CLI locates the first decoder layer from "
+"metadata or by scanning the module tree."
+msgstr ""
+"MiMo V2.5（`model_type: mimo_v2`）源检查点将融合 QKV 权重存储为独立填充的检查点 TP 分块，并采用分组 QKV scale 布局。其 decoder 层结构不同于标准 Transformers 模型；CLI 会从元数据定位首个 decoder 层，或扫描模块树进行查找。"
+
+#: ../../source/how-to/handle-model-families.md:186
+msgid ""
+"MiMo requires explicit calibration input capture. The calibration path "
+"captures real activations from MiMo's forward pass and preserves native "
+"FP32 tensors. Sliding-window attention layers use a separate "
+"`config.sliding_window` parameter."
+msgstr ""
+"MiMo 需要显式捕获校准输入。校准路径会从 MiMo 前向传播中捕获真实激活，并保留原生 FP32 张量。滑动窗口注意力层使用独立的 `config.sliding_window` 参数。"
+
+#: ../../source/how-to/handle-model-families.md:188
+msgid "Inspect first:"
+msgstr "先进行检查："
+
+#: ../../source/how-to/handle-model-families.md:194
+msgid "For calibrated W8A16 GPTQ export:"
+msgstr "校准并导出 W8A16 GPTQ："
+
+#: ../../source/how-to/handle-model-families.md:212
 msgid "Validate each family case"
 msgstr "验证每个家族用例"
 
-#: ../../source/how-to/handle-model-families.md:158
+#: ../../source/how-to/handle-model-families.md:214
 msgid "After generation, validate each output:"
 msgstr "生成后，验证每个输出："
 
-#: ../../source/how-to/handle-model-families.md:164
+#: ../../source/how-to/handle-model-families.md:220
 msgid ""
-"Then load the output in the target runtime and run task-specific accuracy, "
-"memory, and throughput checks."
+"Then load the output in the target runtime and run task-specific "
+"accuracy, memory, and throughput checks."
 msgstr "然后在目标运行时中加载输出，并运行特定任务的准确性、内存和吞吐量检查。"
 
-#: ../../source/how-to/handle-model-families.md:166
+#: ../../source/how-to/handle-model-families.md:222
 msgid "Fallbacks"
 msgstr "回退处理"
 
-#: ../../source/how-to/handle-model-families.md:168
+#: ../../source/how-to/handle-model-families.md:224
 msgid "If a model family cannot be recognized safely:"
 msgstr "如果无法安全识别模型家族："
 
-#: ../../source/how-to/handle-model-families.md:170
+#: ../../source/how-to/handle-model-families.md:226
 msgid "narrow the selection and rerun dry-run"
 msgstr "缩小选择范围并重新运行空运行"
 
-#: ../../source/how-to/handle-model-families.md:171
+#: ../../source/how-to/handle-model-families.md:227
 msgid "prefer built-in selectors over regex for fused structures"
 msgstr "对于融合结构，优先使用内置选择器而不是正则表达式"
 
-#: ../../source/how-to/handle-model-families.md:172
+#: ../../source/how-to/handle-model-families.md:228
 msgid "do not force one model's fused MoE layout onto another model"
 msgstr "不要将一个模型的融合 MoE 布局强行套用到另一个模型"
 
-#: ../../source/how-to/handle-model-families.md:173
+#: ../../source/how-to/handle-model-families.md:229
 msgid ""
 "add and test explicit layout support before processing an unknown fused "
 "expert ABI"

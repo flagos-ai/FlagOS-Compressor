@@ -1,0 +1,113 @@
+msgstr ""
+"Project-Id-Version: FlagOS-Compressor Documentation \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
+"PO-Revision-Date: 2026-12-28 00:00+0000\n"
+"Last-Translator: FlagOS Community\n"
+"Language: zh_CN\n"
+"Language-Team: zh_CN\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.17.0\n"
+
+#: ../../source/release-notes.md:1
+msgid "Release notes"
+msgstr "发行说明"
+
+#: ../../source/release-notes.md:3
+msgid "0.2.0"
+msgstr "0.2.0"
+
+#: ../../source/release-notes.md:5
+msgid "Updated pages"
+msgstr "更新的页面"
+
+#: ../../source/release-notes.md:7
+msgid "**Reference**"
+msgstr "**参考文档**"
+
+#: ../../source/release-notes.md:9
+msgid ""
+"`reference/cli.md` — Added `--devices` option for parallel shard "
+"execution to both `convert` and `quantize` commands. Added a parallel "
+"quantize example."
+msgstr ""
+"`reference/cli.md` — 为 `convert` 和 `quantize` 命令添加了 `--devices` 并行分片执行选项，并增加并行量化示例。"
+
+#: ../../source/release-notes.md:10
+msgid ""
+"`reference/formats.md` — Added MXFP8 E4M3 and NVFP4 input format entries "
+"and their recognition rules."
+msgstr "`reference/formats.md` — 添加 MXFP8 E4M3 和 NVFP4 输入格式条目及其识别规则。"
+
+#: ../../source/release-notes.md:11
+msgid ""
+"`reference/compatibility.md` — Updated source checkpoint compatibility to"
+" include MXFP8 and NVFP4. Added DeepSeek V4.1 and MiMo V2.5 model-family "
+"rows."
+msgstr ""
+"`reference/compatibility.md` — 更新源检查点兼容性，加入 MXFP8 和 NVFP4；并添加 DeepSeek V4.1 与 MiMo V2.5 模型家族条目。"
+
+#: ../../source/release-notes.md:12
+msgid ""
+"`reference/selectors.md` — Added selector-local mixed quantization syntax"
+" under Constraints."
+msgstr "`reference/selectors.md` — 在 Constraints 中添加选择器局部混合量化语法。"
+
+#: ../../source/release-notes.md:13
+msgid ""
+"`reference/recipes.md` — Added calibrated mixed quantization recipe "
+"example."
+msgstr "`reference/recipes.md` — 添加校准混合量化配方示例。"
+
+#: ../../source/release-notes.md:15
+msgid "**How-to guides**"
+msgstr "**操作指南**"
+
+#: ../../source/release-notes.md:17
+msgid ""
+"`how-to/convert-fp4-fp8-to-bf16.md` — Extended prerequisites, inspect, "
+"and fallback sections to cover MXFP8 and NVFP4 source formats."
+msgstr "`how-to/convert-fp4-fp8-to-bf16.md` — 扩展前置条件、检查和回退章节，以涵盖 MXFP8 和 NVFP4 源格式。"
+
+#: ../../source/release-notes.md:18
+msgid ""
+"`how-to/calibrate-models.md` — Added note that `--devices` is not "
+"supported for calibrated methods."
+msgstr "`how-to/calibrate-models.md` — 添加说明：校准方法不支持 `--devices`。"
+
+#: ../../source/release-notes.md:19
+msgid ""
+"`how-to/handle-model-families.md` — Added DeepSeek V4.1 and MiMo V2.5 "
+"sections."
+msgstr "`how-to/handle-model-families.md` — 添加 DeepSeek V4.1 和 MiMo V2.5 章节。"
+
+#: ../../source/release-notes.md:20
+msgid ""
+"`how-to/per-selector-quantization.md` — Existing mixed calibration "
+"section covers selector-local syntax; no structural change."
+msgstr "`how-to/per-selector-quantization.md` — 现有混合校准章节已涵盖选择器局部语法；结构未变。"
+
+#: ../../source/release-notes.md:22
+msgid "**Configuration**"
+msgstr "**配置**"
+
+#: ../../source/release-notes.md:24
+msgid "`conf.py` — Updated `release` from `0.1.0` to `0.2.0`."
+msgstr "`conf.py` — 将 `release` 从 `0.1.0` 更新为 `0.2.0`。"
+
+#: ../../source/release-notes.md:26
+msgid "0.1.0"
+msgstr "0.1.0"
+
+#: ../../source/release-notes.md:28
+msgid ""
+"Initial documentation site covering installation, tutorial, conversion, "
+"quantization, calibration, per-selector mode, model families, validation,"
+" CLI reference, formats, selectors, recipes, output files, and "
+"compatibility."
+msgstr ""
+"初始文档站点涵盖安装、教程、转换、量化、校准、按选择器模式、模型家族、验证、CLI 参考、格式、选择器、配方、输出文件和兼容性。"
+

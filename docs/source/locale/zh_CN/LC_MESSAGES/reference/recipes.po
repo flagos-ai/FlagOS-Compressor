@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -48,13 +47,20 @@ msgid ""
 "method-specific mappings, and output-format settings. If `version` is "
 "omitted, the loader uses version 1. Version 1 rejects version-2-only keys"
 " such as `format`, `calibration`, `gptq`, `awq`, and `autoround`."
-msgstr "`version： 1` is the 原始 检查点-仅 MSE schema。 `version： 2` is the extended schema for calibrated methods， nested 校准 settings， 方法-specific mappings， and 输出-format settings。 If `version` is omitted， the loader 使用 version 1。 Version 1 rejects version-2-仅 keys such as `format`， `calibration`， `gptq`， `awq`， and `autoround`。"
+msgstr ""
+"`version： 1` is the 原始 检查点-仅 MSE schema。 `version： 2` is the extended "
+"schema for calibrated methods， nested 校准 settings， 方法-specific mappings， "
+"and 输出-format settings。 If `version` is omitted， the loader 使用 version 1。"
+" Version 1 rejects version-2-仅 keys such as `format`， `calibration`， "
+"`gptq`， `awq`， and `autoround`。"
 
 #: ../../source/reference/recipes.md:11
 msgid ""
 "Use version 1 for checkpoint-only MSE recipes. Use version 2 for GPTQ, "
 "AWQ, AutoRound, nested calibration, or explicit output ABI settings."
-msgstr "Use version 1 for 检查点-仅 MSE recipes。 Use version 2 for GPTQ， AWQ， AutoRound， nested 校准， or 显式 输出 ABI settings。"
+msgstr ""
+"Use version 1 for 检查点-仅 MSE recipes。 Use version 2 for GPTQ， AWQ， "
+"AutoRound， nested 校准， or 显式 输出 ABI settings。"
 
 #: ../../source/reference/recipes.md:48
 msgid "Common fields"
@@ -263,7 +269,11 @@ msgid ""
 "It derives chunk size as `4096` for INT4 and `1024` for INT8. W8A8 "
 "requires `bits: 8`, `activation_bits: 8`, and `strategy: channel`, with "
 "no `group_size`."
-msgstr "The 策略 layer derives 分组 大小 as `32` for MSE INT4， `128` for MSE INT8， and `128` for GPTQ， AWQ， or AutoRound when 分组 策略 is used。 It derives chunk 大小 as `4096` for INT4 and `1024` for INT8。 W8A8 需要 `bits： 8`， `activation_bits： 8`， and `strategy： channel`， with no `group_size`。"
+msgstr ""
+"The 策略 layer derives 分组 大小 as `32` for MSE INT4， `128` for MSE INT8， and "
+"`128` for GPTQ， AWQ， or AutoRound when 分组 策略 is used。 It derives chunk 大小"
+" as `4096` for INT4 and `1024` for INT8。 W8A8 需要 `bits： 8`， "
+"`activation_bits： 8`， and `strategy： channel`， with no `group_size`。"
 
 #: ../../source/reference/recipes.md:69
 msgid "The method and format must agree:"
@@ -301,7 +311,9 @@ msgstr "选择器字段"
 msgid ""
 "Recipe selectors accept either a built-in selector string or an exact "
 "mapping with one `name` key:"
-msgstr "配方 selectors accept either a built-in 选择器 string or an exact mapping with one `name` key："
+msgstr ""
+"配方 selectors accept either a built-in 选择器 string or an exact mapping with"
+" one `name` key："
 
 #: ../../source/reference/recipes.md:90
 msgid ""
@@ -310,7 +322,11 @@ msgid ""
 "accept only built-in selector names. Recipe and CLI selectors are merged "
 "as a union before exclusions are applied. Regex patterns match checkpoint"
 " weight names."
-msgstr "The mapping 形式 is the 配方 equivalent of the CLI `--select-name` and `--exclude-name` 选项。 The CLI `--select` and `--exclude` 选项 accept 仅 built-in 选择器 名称。 配方 and CLI selectors are merged as a 并集 before 排除项 are 应用。 正则表达式 patterns match 检查点 权重 名称。"
+msgstr ""
+"The mapping 形式 is the 配方 equivalent of the CLI `--select-name` and "
+"`--exclude-name` 选项。 The CLI `--select` and `--exclude` 选项 accept 仅 "
+"built-in 选择器 名称。 配方 and CLI selectors are merged as a 并集 before 排除项 are "
+"应用。 正则表达式 patterns match 检查点 权重 名称。"
 
 #: ../../source/reference/recipes.md:92
 msgid ""
@@ -318,7 +334,10 @@ msgid ""
 "pair or fused expert bank must be selected as a complete unit. A routed "
 "expert bank must include every selected expert and its complete gate, up,"
 " and down projection set."
-msgstr "Do not use a 正则表达式 to 划分 a fused 推理 unit。 A fused 注意力 pair or fused expert bank 必须 be 选中的 as a 完整 unit。 A routed expert bank 必须 包含 every 选中的 expert and its 完整 gate， up， and down projection set。"
+msgstr ""
+"Do not use a 正则表达式 to 划分 a fused 推理 unit。 A fused 注意力 pair or fused "
+"expert bank 必须 be 选中的 as a 完整 unit。 A routed expert bank 必须 包含 every 选中的 "
+"expert and its 完整 gate， up， and down projection set。"
 
 #: ../../source/reference/recipes.md:94
 msgid "Per-selector fields"
@@ -329,7 +348,9 @@ msgid ""
 "Per-selector entries use exactly one `target` built-in selector or `name`"
 " regex, plus an explicit `weight_format`, `activation_bits`, and "
 "`strategy`:"
-msgstr "Per-选择器 entries use exactly one `target` built-in 选择器 or `name` 正则表达式， plus an 显式 `weight_format`， `activation_bits`， and `strategy`："
+msgstr ""
+"Per-选择器 entries use exactly one `target` built-in 选择器 or `name` 正则表达式， "
+"plus an 显式 `weight_format`， `activation_bits`， and `strategy`："
 
 #: ../../source/reference/recipes.md:118
 msgid ""
@@ -338,7 +359,12 @@ msgid ""
 "`int8`. Rules are evaluated in order and the last matching rule wins. CLI"
 " rules follow recipe rules, and CLI `--select-name` rules follow CLI "
 "`--select` rules. Global exclusions are applied after local rules."
-msgstr "Per-选择器 entries may use `group_size`， `chunk_size`， and W8A8 `scale_dtype`。 The supported `weight_format` 值 are `int4` and `int8`。 Rules are evaluated in 顺序 and the last 匹配的 rule wins。 CLI rules follow 配方 rules， and CLI `--select-name` rules follow CLI `--select` rules。 Global 排除项 are 应用 after 本地 rules。"
+msgstr ""
+"Per-选择器 entries may use `group_size`， `chunk_size`， and W8A8 "
+"`scale_dtype`。 The supported `weight_format` 值 are `int4` and `int8`。 "
+"Rules are evaluated in 顺序 and the last 匹配的 rule wins。 CLI rules follow 配方"
+" rules， and CLI `--select-name` rules follow CLI `--select` rules。 Global"
+" 排除项 are 应用 after 本地 rules。"
 
 #: ../../source/reference/recipes.md:120
 msgid ""
@@ -346,7 +372,11 @@ msgid ""
 "per-selector entries with the top-level global `bits`, `activation_bits`,"
 " `scale_dtype`, `strategy`, `group_size`, or `chunk_size` settings for "
 "the same policy. The legacy homogeneous recipe form remains available."
-msgstr "Per-选择器 mode 支持 MSE W4A16， W8A16， and W8A8。 Do not combine per-选择器 entries with the top-level global `bits`， `activation_bits`， `scale_dtype`， `strategy`， `group_size`， or `chunk_size` settings for the same 策略。 The 旧版 homogeneous 配方 形式 remains available。"
+msgstr ""
+"Per-选择器 mode 支持 MSE W4A16， W8A16， and W8A8。 Do not combine per-选择器 "
+"entries with the top-level global `bits`， `activation_bits`， "
+"`scale_dtype`， `strategy`， `group_size`， or `chunk_size` settings for the"
+" same 策略。 The 旧版 homogeneous 配方 形式 remains available。"
 
 #: ../../source/reference/recipes.md:122
 msgid "Calibration mapping"
@@ -412,7 +442,9 @@ msgstr "`calibration.trust_remote_code`"
 msgid ""
 "Whether remote code may be loaded for Transformers model and tokenizer "
 "loading, default `false`"
-msgstr "Whether 远程 代码 may be loaded for Transformers model and tokenizer 加载， 默认 `false`"
+msgstr ""
+"Whether 远程 代码 may be loaded for Transformers model and tokenizer 加载， 默认 "
+"`false`"
 
 #: ../../source/reference/recipes.md:136
 msgid ""
@@ -421,7 +453,12 @@ msgid ""
 "`--calibration-split`, `--calibration-text-column`, and `--trust-remote-"
 "code`. See [calibration](../how-to/calibrate-models.md) for accepted file"
 " shapes and routing coverage requirements."
-msgstr "The corresponding CLI 选项 are `--calibration-data`， `--calibration-samples`， `--calibration-seq-length`， `--calibration-seed`， `--calibration-split`， `--calibration-text-column`， and `--trust-remote-code`。 See [calibration](../how-to/calibrate-models.md) for 接受的 file 形状 and routing coverage requirements。"
+msgstr ""
+"The corresponding CLI 选项 are `--calibration-data`， `--calibration-"
+"samples`， `--calibration-seq-length`， `--calibration-seed`， "
+"`--calibration-split`， `--calibration-text-column`， and `--trust-remote-"
+"code`。 See [calibration](../how-to/calibrate-models.md) for 接受的 file 形状 "
+"and routing coverage requirements。"
 
 #: ../../source/reference/recipes.md:138
 msgid "Method mappings"
@@ -442,7 +479,15 @@ msgid ""
 "provenance even though its tensor ABI is GPTQ-compatible and identifies "
 "`flagos-compressor` as the provider. Ready-made recipes are available "
 "under `examples/recipes/`."
-msgstr "`official_config` imports an 官方 AutoRound JSON 配置 at lower priority。 The bridge 识别 `scheme`， `bits`， `group_size`， `iters`， `nsamples`， `seqlen`， and both `enable_quantized_input` and the historical `enable_quanted_input` spelling。 显式 CLI 值 override 配方 值。 配方 值 override imported 值。 Built-in 策略 defaults fill remaining fields。 The 输出 retains AutoRound 算法 来源 even though its tensor ABI is GPTQ-兼容 and identifies `flagos-compressor` as the provider。 Ready-made recipes are available under `examples/recipes/`。"
+msgstr ""
+"`official_config` imports an 官方 AutoRound JSON 配置 at lower priority。 The "
+"bridge 识别 `scheme`， `bits`， `group_size`， `iters`， `nsamples`， `seqlen`， "
+"and both `enable_quantized_input` and the historical "
+"`enable_quanted_input` spelling。 显式 CLI 值 override 配方 值。 配方 值 override "
+"imported 值。 Built-in 策略 defaults fill remaining fields。 The 输出 retains "
+"AutoRound 算法 来源 even though its tensor ABI is GPTQ-兼容 and identifies "
+"`flagos-compressor` as the provider。 Ready-made recipes are available "
+"under `examples/recipes/`。"
 
 #: ../../source/reference/recipes.md:171
 msgid "Unselected weights"
@@ -456,7 +501,9 @@ msgstr "The 当前 executable unselected-权重 策略 is："
 msgid ""
 "This policy converts unselected source MXFP4 or block FP8 weights to "
 "BF16. Unselected ordinary floating-point weights remain unchanged."
-msgstr "This 策略 converts unselected 源 MXFP4 or 块 FP8 权重 to BF16。 Unselected 普通 floating-point 权重 remain unchanged。"
+msgstr ""
+"This 策略 converts unselected 源 MXFP4 or 块 FP8 权重 to BF16。 Unselected 普通 "
+"floating-point 权重 remain unchanged。"
 
 #: ../../source/reference/recipes.md:183
 msgid "Do not use this as a current workflow:"
@@ -469,72 +516,94 @@ msgid ""
 "compatible runtime configuration and inference kernel. `preserve` is "
 "therefore not an executable output policy in the current implementation. "
 "`convert` requires `format: bf16`."
-msgstr "The 策略 parser accepts `preserve` as a 策略 形状， but the planner rejects it because preserving a 源 low-precision format 需要 a 兼容 运行时 配置 and 推理 kernel。 `preserve` is therefore not an executable 输出 策略 in the current implementation。 `convert` 需要 `format： bf16`。"
+msgstr ""
+"The 策略 parser accepts `preserve` as a 策略 形状， but the planner rejects it "
+"because preserving a 源 low-precision format 需要 a 兼容 运行时 配置 and 推理 kernel。"
+" `preserve` is therefore not an executable 输出 策略 in the current "
+"implementation。 `convert` 需要 `format： bf16`。"
 
 #: ../../source/reference/recipes.md:192
+msgid "Calibrated mixed quantization recipe"
+msgstr "校准式混合量化配方"
+
+#: ../../source/reference/recipes.md:194
+msgstr "这个 version 2 配方使用 AWQ 将 attention 设为 W8A16、MoE 设为 W4A16。要使用其他校准方法，请将 `method: awq` 替换为 `gptq` 或 `autoround`。"
+
+#: ../../source/reference/recipes.md:226
+msgstr "要让共享专家使用 W8A16、同时让路由专家保持 W4A16，请追加一条靠后的规则（最后匹配的规则优先）："
+
+#: ../../source/reference/recipes.md:236
+msgstr "校准式混合配方位于 `examples/recipes/`，文件名为 `calibrated-mixed-attention8-moe4.yaml` 和 `calibrated-mixed-attention8-routed4-shared8.yaml`。对应的 CLI 命令和融合约束请参阅[按选择器量化](../how-to/per-selector-quantization.md#calibrate-mixed-int4-and-int8-weights)。"
+
+#: ../../source/reference/recipes.md:238
 msgid "MSE recipes"
 msgstr "MSE 配方"
 
-#: ../../source/reference/recipes.md:194
+#: ../../source/reference/recipes.md:240
 msgid "W4A16 linear recipe"
 msgstr "W4A16 linear 配方"
 
-#: ../../source/reference/recipes.md:212
+#: ../../source/reference/recipes.md:258
 msgid "W8A16 routed-expert and attention recipe"
 msgstr "W8A16 routed-expert and 注意力 配方"
 
-#: ../../source/reference/recipes.md:231
+#: ../../source/reference/recipes.md:277
 msgid "W8A8 linear recipe"
 msgstr "W8A8 linear 配方"
 
-#: ../../source/reference/recipes.md:233
+#: ../../source/reference/recipes.md:279
 msgid "Do not include `group_size` for this channel strategy recipe."
 msgstr "Do not 包含 `group_size` for this channel 策略 配方。"
 
-#: ../../source/reference/recipes.md:250
+#: ../../source/reference/recipes.md:296
 msgid "Precedence and selection"
 msgstr "优先级和选择"
 
-#: ../../source/reference/recipes.md:252
+#: ../../source/reference/recipes.md:298
 msgid "When a recipe is used with CLI options:"
 msgstr "When a 配方 is used with CLI 选项："
 
-#: ../../source/reference/recipes.md:254
+#: ../../source/reference/recipes.md:300
 msgid "Explicit CLI scalar values override recipe scalar values."
 msgstr "显式 CLI scalar 值 override 配方 scalar 值。"
 
-#: ../../source/reference/recipes.md:255
+#: ../../source/reference/recipes.md:301
 msgid ""
 "Recipe scalar values override imported official AutoRound configuration "
 "values."
 msgstr "配方 scalar 值 override imported 官方 AutoRound 配置 值。"
 
-#: ../../source/reference/recipes.md:256
+#: ../../source/reference/recipes.md:302
 msgid "Remaining fields use policy defaults."
 msgstr "Remaining fields use 策略 defaults。"
 
-#: ../../source/reference/recipes.md:257
+#: ../../source/reference/recipes.md:303
 msgid "CLI and recipe selectors are merged as a union."
 msgstr "CLI and 配方 selectors are merged as a 并集。"
 
-#: ../../source/reference/recipes.md:258
+#: ../../source/reference/recipes.md:304
 msgid "Built-in and name exclusions subtract from the selected set."
 msgstr "Built-in and name 排除项 subtract from the 选中的 set。"
 
-#: ../../source/reference/recipes.md:260
+#: ../../source/reference/recipes.md:306
 msgid ""
 "Use [dry-run](../how-to/quantize-weights.md) to inspect the resolved "
 "policy and selected tensor counts before writing output."
-msgstr "Use [dry-run](../how-to/quantize-weights.md) to inspect the resolved 策略 and 选中的 tensor counts before writing 输出。"
+msgstr ""
+"Use [dry-run](../how-to/quantize-weights.md) to inspect the resolved 策略 "
+"and 选中的 tensor counts before writing 输出。"
 
-#: ../../source/reference/recipes.md:262
+#: ../../source/reference/recipes.md:308
 msgid "Reproducibility"
 msgstr "可复现性"
 
-#: ../../source/reference/recipes.md:264
+#: ../../source/reference/recipes.md:310
 msgid ""
 "Archive the recipe, complete command line, source model revision, FlagOS-"
 "Compressor version or commit, backend and device, inspection JSON, dry-"
 "run output, and validation JSON together."
-msgstr "Archive the 配方， 完整 command line， 源 model revision， FlagOS-Compressor version or commit， 后端 and 设备， inspection JSON， dry-运行 输出， and 验证 JSON together。"
+msgstr ""
+"Archive the 配方， 完整 command line， 源 model revision， FlagOS-Compressor "
+"version or commit， 后端 and 设备， inspection JSON， dry-运行 输出， and 验证 JSON "
+"together。"
 

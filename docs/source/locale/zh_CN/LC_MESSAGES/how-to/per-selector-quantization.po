@@ -1,4 +1,3 @@
-﻿# SOME DESCRIPTIVE TITLE.
 # Copyright (C) 2026, FlagOS Community
 # This file is distributed under the same license as the FlagOS-Compressor
 # Documentation package.
@@ -8,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FlagOS-Compressor Documentation \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-09-20 16:07+0800\n"
+"POT-Creation-Date: 2026-12-28 14:56+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: zh_CN\n"
@@ -29,7 +28,9 @@ msgid ""
 " selected part of one checkpoint. It is useful when, for example, DSV4 "
 "attention should use W8A8 while MoE weights use W4A16 in the same "
 "execution."
-msgstr "按选择器模式为同一检查点的每个选定部分分配完整的权重和激活方案。例如，当 DSV4 注意力在同一次执行中应使用 W8A8，而 MoE 权重应使用 W4A16 时，这种模式非常有用。"
+msgstr ""
+"按选择器模式为同一检查点的每个选定部分分配完整的权重和激活方案。例如，当 DSV4 注意力在同一次执行中应使用 W8A8，而 MoE 权重应使用 "
+"W4A16 时，这种模式非常有用。"
 
 #: ../../source/how-to/per-selector-quantization.md:5
 msgid "Run a mixed quantization command"
@@ -40,7 +41,9 @@ msgid ""
 "Each selector-local clause starts with `SELECTOR=WEIGHT_FORMAT`. The "
 "supported weight formats are `int4` and `int8`; `fp4` and `fp8` are "
 "reserved extension points."
-msgstr "每个选择器局部子句都以 `SELECTOR=WEIGHT_FORMAT` 开头。支持的权重格式为 `int4` 和 `int8`；`fp4` 和 `fp8` 是预留的扩展点。"
+msgstr ""
+"每个选择器局部子句都以 `SELECTOR=WEIGHT_FORMAT` 开头。支持的权重格式为 `int4` 和 `int8`；`fp4` 和 "
+"`fp8` 是预留的扩展点。"
 
 #: ../../source/how-to/per-selector-quantization.md:18
 msgid ""
@@ -73,7 +76,9 @@ msgid ""
 "`activation-bits` and `strategy` are required in every local clause. "
 "Groupwise INT4 and INT8 use default group sizes of 32 and 128 when "
 "`group-size` is omitted. Channel strategy rejects `group-size`."
-msgstr "每个局部子句都必须包含 `activation-bits` 和 `strategy`。如果省略 `group-size`，分组式 INT4 和 INT8 的默认组大小分别为 32 和 128。通道策略不接受 `group-size`。"
+msgstr ""
+"每个局部子句都必须包含 `activation-bits` 和 `strategy`。如果省略 `group-size`，分组式 INT4 和 "
+"INT8 的默认组大小分别为 32 和 128。通道策略不接受 `group-size`。"
 
 #: ../../source/how-to/per-selector-quantization.md:28
 msgid "Choose selectors"
@@ -116,7 +121,9 @@ msgid ""
 "Name rules are applied after built-in target rules. The last matching "
 "rule wins. Global `--exclude` and `--exclude-name` rules are applied "
 "after local selector rules."
-msgstr "名称规则会在内置目标规则之后应用。最后一个匹配规则生效。全局 `--exclude` 和 `--exclude-name` 规则会在局部选择器规则之后应用。"
+msgstr ""
+"名称规则会在内置目标规则之后应用。最后一个匹配规则生效。全局 `--exclude` 和 `--exclude-name` "
+"规则会在局部选择器规则之后应用。"
 
 #: ../../source/how-to/per-selector-quantization.md:51
 msgid "Respect mode boundaries"
@@ -135,13 +142,18 @@ msgstr "不要在同一条命令中混用选择器局部子句和传统同质选
 
 #: ../../source/how-to/per-selector-quantization.md:65
 msgid ""
-"Per-selector mode currently supports MSE W4A16, W8A16, and W8A8. Do not "
-"combine selector-local settings with global `--bits`, `--activation-"
-"bits`, `--strategy`, `--group-size`, `--scale-dtype`, or `--chunk-size` "
-"settings for the same command. Global `--n-candidates`, `--exclude`, "
-"`--exclude-name`, the unselected-weight policy, and backend/device "
-"options remain available."
-msgstr "按选择器模式目前支持 MSE W4A16、W8A16 和 W8A8。不要在同一命令中将选择器局部设置与全局 `--bits`、`--activation-bits`、`--strategy`、`--group-size`、`--scale-dtype` 或 `--chunk-size` 设置组合使用。全局 `--n-candidates`、`--exclude`、`--exclude-name`、未选权重策略以及后端/设备选项仍然可用。"
+"Per-selector mode supports MSE W4A16, W8A16, and W8A8. GPTQ, AWQ, and "
+"AutoRound support calibrated groupwise W4A16 and W8A16. Do not combine "
+"selector-local settings with global `--bits`, `--activation-bits`, "
+"`--strategy`, `--group-size`, `--scale-dtype`, or `--chunk-size` settings"
+" for the same command. Global `--n-candidates`, `--exclude`, `--exclude-"
+"name`, the unselected-weight policy, and backend/device options remain "
+"available."
+msgstr ""
+"按选择器模式目前支持 MSE W4A16、W8A16 和 W8A8。不要在同一命令中将选择器局部设置与全局 `--bits"
+"`、`--activation-bits`、`--strategy`、`--group-size`、`--scale-dtype` 或 "
+"`--chunk-size` 设置组合使用。全局 `--n-candidates`、`--exclude`、`--exclude-"
+"name`、未选权重策略以及后端/设备选项仍然可用。"
 
 #: ../../source/how-to/per-selector-quantization.md:67
 msgid ""
@@ -149,60 +161,110 @@ msgid ""
 "guarantee. For example, a DSV4 source FP8 attention weight matching "
 "`attention=int8` is exported as INT8 W8A8 storage, including `attn.wo_a`;"
 " it is not silently preserved as FP8 for a DeepGEMM implementation."
-msgstr "该映射是产物契约，而非运行时兼容性保证。例如，匹配 `attention=int8` 的 DSV4 源 FP8 注意力权重会导出为 INT8 W8A8 存储，包括 `attn.wo_a`；不会为了 DeepGEMM 实现而静默保留为 FP8。"
+msgstr ""
+"该映射是产物契约，而非运行时兼容性保证。例如，匹配 `attention=int8` 的 DSV4 源 FP8 注意力权重会导出为 INT8 "
+"W8A8 存储，包括 `attn.wo_a`；不会为了 DeepGEMM 实现而静默保留为 FP8。"
 
 #: ../../source/how-to/per-selector-quantization.md:69
-msgid "Understand the output"
-msgstr "理解输出"
+msgid "Calibrate mixed INT4 and INT8 weights"
+msgstr "校准混合 INT4 和 INT8 权重"
 
 #: ../../source/how-to/per-selector-quantization.md:71
-msgid ""
-"The command writes one compressed-tensors checkpoint with a configuration"
-" group for every requested scheme. A mixed W4A16/W8A8 result uses the "
-"`mixed-precision` top-level format and declares `pack-quantized` or `int-"
-"quantized` on each group."
-msgstr "该命令会写入一个 compressed-tensors 检查点，并为每个请求的方案生成一个配置组。混合 W4A16/W8A8 结果使用 `mixed-precision` 顶层格式，并在每个组上声明 `pack-quantized` 或 `int-quantized`。"
+msgstr "所有三种校准方法都使用相同的选择器。例如，以下命令将 attention 设为 W8A16，将 MoE 设为 W4A16："
 
-#: ../../source/how-to/per-selector-quantization.md:73
+#: ../../source/how-to/per-selector-quantization.md:88
+msgstr "将 `--method awq` 替换为 `gptq` 或 `autoround`，即可对两种位宽都使用相应方法。追加 `--select moe.shared=int8 activation-bits=16 strategy=group group-size=128`，可让共享专家使用 W8A16，同时路由专家仍保持 W4A16。后续规则会覆盖前面的规则。"
+
+#: ../../source/how-to/per-selector-quantization.md:93
+msgstr "两种配置也可在 `examples/recipes/` 下找到，文件名为 `calibrated-mixed-attention8-moe4.yaml` 和 `calibrated-mixed-attention8-routed4-shared8.yaml`。使用任一配方时，设置 `--method gptq`、`--method awq` 或 `--method autoround`，并将其校准数据路径替换为你准备好的语料。"
+
+#: ../../source/how-to/per-selector-quantization.md:99
+msgstr "GPTQ 根据每个矩阵解析后的位宽执行基于 Hessian 的量化。AWQ 的 scale 和 clipping 搜索会使用每个参与矩阵解析后的方案，包括同一缩放关系中的混合 W4/W8 矩阵。AutoRound 使用独立配置的 W4/W8 wrapper 优化 decoder 输出。"
+
+#: ../../source/how-to/per-selector-quantization.md:104
+msgstr ""
+"这些校准式混合检查点使用 GPTQ 兼容的打包张量，并通过 `quant_method: gptq` 加载。`algorithm` 字段记录 AWQ 和 AutoRound 的校准方法；GPTQ 使用其规范的 `quant_method`。AWQ 不执行 GPTQ 校准。旧版同质 AWQ 保留 AutoAWQ GEMM 格式。在 AWQ 的 GPTQ 兼容混合格式中，W8 为对称量化；W4 使用请求的 AWQ zero-point 设置（默认非对称）。逐模块 `sym` 元数据会记录此差异。`--symmetric` 用于配置 GPTQ 和 AutoRound；它不会覆盖 AWQ 的 `--awq-zero-point` 设置。"
+
+#: ../../source/how-to/per-selector-quantization.md:114
+msgstr "当目标加载器除了 W8 之外还要求 W4 对称量化时，请像上面的命令一样使用 `--no-awq-zero-point`。运行时必须支持导出的逐模块覆盖、融合模块名称和打包内核。校准成功和结构验证通过并不能证明运行时兼容。"
+
+#: ../../source/how-to/per-selector-quantization.md:119
+msgstr "融合注意力投影中的所有成员，以及路由专家权重组中的所有投影，必须使用一致的位宽和分组大小。这包括被加载到同一个融合 QKV 运行时参数中的同级 `q_proj`、`k_proj` 和 `v_proj` 权重：三者必须使用相同方案量化，或全部保持浮点格式。不支持的组合会在校准前失败，并在 GPTQ 兼容导出时再次检查。共享专家可以使用与路由专家组不同的方案。校准工作流会先将源 FP4/FP8 转换为 BF16；未选模块保持浮点格式，这些方法不支持 `unselected: preserve`。"
+
+#: ../../source/how-to/per-selector-quantization.md:129
+msgid ""
+"Use `--calibration-unobserved-policy error` to require activation "
+"coverage. With `rtn`, unobserved experts use RTN at their requested bit "
+"width; the calibration report and checkpoint configuration record each "
+"fallback, and `algorithm` gains a `+rtn` suffix."
+msgstr ""
+"使用 `--calibration-unobserved-policy error` 要求激活覆盖率。使用 `rtn` 时，未观测到的专家会按请求的位宽使用 RTN；校准报告和检查点配置会记录每项回退，且 `algorithm` 值会增加 `+rtn` 后缀。"
+
+#: ../../source/how-to/per-selector-quantization.md:134
+msgid ""
+"Mixed calibration writes `calibration_plan.json` with resolved per-module"
+" schemes and retained modules. `calibration_report.json` records "
+"activation coverage and explicit fallbacks, including failures. AWQ also "
+"retains its separate `awq_scaling_report.json` for checking floating-"
+"point scaling before rounding."
+msgstr ""
+"混合校准会写入 `calibration_plan.json`，其中包含解析后的逐模块方案和保留模块。`calibration_report.json` 记录激活覆盖情况和显式回退（包括失败）。AWQ 还会保留单独的 `awq_scaling_report.json`，用于检查舍入前的浮点缩放。"
+
+#: ../../source/how-to/per-selector-quantization.md:142
+msgid ""
+"MSE writes one compressed-tensors checkpoint with a configuration group "
+"for every requested scheme. A mixed W4A16/W8A8 result uses the `mixed-"
+"precision` top-level format and declares `pack-quantized` or `int-"
+"quantized` on each group. Calibrated methods write native GPTQ-compatible"
+" tensors, dynamic bit-width overrides, and the exact "
+"`flagos_module_quantization` mapping."
+msgstr ""
+"MSE 会写入一个 compressed-tensors 检查点，并为每个请求的方案生成一个配置组。混合 W4A16/W8A8 结果使用顶层 `mixed-precision` 格式，并在各组中声明 `pack-quantized` 或 `int-quantized`。校准方法会写入原生 GPTQ 兼容张量、动态位宽覆盖，以及精确的 `flagos_module_quantization` 映射。"
+
+#: ../../source/how-to/per-selector-quantization.md:144
 msgid ""
 "DSV4 fused-attention and shared-expert runtime aliases are included in "
 "the generated mapping. Source-quantized weights that match no rule follow"
 " the existing `unselected` policy and are converted to BF16 by default."
-msgstr "生成的映射包含 DSV4 融合注意力和共享专家运行时别名。未匹配任何规则的源量化权重遵循现有的 `unselected` 策略，默认转换为 BF16。"
+msgstr ""
+"生成的映射包含 DSV4 融合注意力和共享专家运行时别名。未匹配任何规则的源量化权重遵循现有的 `unselected` 策略，默认转换为 "
+"BF16。"
 
-#: ../../source/how-to/per-selector-quantization.md:75
+#: ../../source/how-to/per-selector-quantization.md:146
 msgid ""
 "Use `--dry-run` to inspect the resolved plan without writing the output "
 "checkpoint."
 msgstr "使用 `--dry-run` 可在不写入输出检查点的情况下检查解析后的计划。"
 
-#: ../../source/how-to/per-selector-quantization.md:77
+#: ../../source/how-to/per-selector-quantization.md:148
 msgid "Fused MoE layout inference"
 msgstr "融合 MoE 布局推断"
 
-#: ../../source/how-to/per-selector-quantization.md:79
+#: ../../source/how-to/per-selector-quantization.md:150
 msgid ""
 "When a fused MoE model has no registered layout adapter, the CLI can "
 "infer the 3D bank order from a consistent `gate_up_proj` and `down_proj` "
 "pair:"
-msgstr "当融合 MoE 模型没有已注册的布局适配器时，CLI 可以根据一致的 `gate_up_proj` 和 `down_proj` 对推断三维权重组的轴顺序："
+msgstr ""
+"当融合 MoE 模型没有已注册的布局适配器时，CLI 可以根据一致的 `gate_up_proj` 和 `down_proj` "
+"对推断三维权重组的轴顺序："
 
-#: ../../source/how-to/per-selector-quantization.md:86
+#: ../../source/how-to/per-selector-quantization.md:157
 msgid ""
 "Every discovered pair must be complete, valid, and agree on one axis "
 "order. If the pairs disagree or are incomplete, quantization stops "
 "instead of guessing."
 msgstr "每个发现的权重对都必须完整且有效，并且轴顺序必须一致。如果权重对不一致或不完整，量化会停止，而不是进行猜测。"
 
-#: ../../source/how-to/per-selector-quantization.md:88
+#: ../../source/how-to/per-selector-quantization.md:159
 msgid "Validate the result"
 msgstr "验证结果"
 
-#: ../../source/how-to/per-selector-quantization.md:90
+#: ../../source/how-to/per-selector-quantization.md:161
 msgid "After dry-run review, generate the checkpoint and run:"
 msgstr "完成 dry-run 检查后，生成检查点并运行："
 
-#: ../../source/how-to/per-selector-quantization.md:96
+#: ../../source/how-to/per-selector-quantization.md:167
 msgid ""
 "Then test the exact artifact in the target runtime. Artifact mapping does"
 " not establish that the runtime has a compatible kernel."

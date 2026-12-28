@@ -1,5 +1,31 @@
 # FlagOS-Compressor Documentation
 
+::::{admonition} Using FlagOS-Compressor docs with AI coding assistants
+:class: tip flagos-llms-tip flagos-banner-en
+
+This documentation supports [llms.txt](https://llmstxt.org/), a standard for making docs readable by AI tools. Add the URL below to Cursor, Claude, Copilot, or any tool that accepts a documentation URL:
+
+```{raw} html
+<div class="flagos-llms-banner">
+  <code class="flagos-llms-url"></code>
+  <button class="flagos-copy-btn" type="button">Copy URL</button>
+</div>
+```
+::::
+
+::::{admonition} 使用 AI 编程助手阅读 FlagOS-Compressor 文档
+:class: tip flagos-llms-tip flagos-banner-zh
+
+本文档提供 [llms.txt](https://llmstxt.org/) 文件，方便 AI 工具读取。可将下面的地址添加到 Cursor、Claude、Copilot，或其他支持文档 URL 的工具中：
+
+```{raw} html
+<div class="flagos-llms-banner">
+  <code class="flagos-llms-url"></code>
+  <button class="flagos-copy-btn" type="button">复制链接</button>
+</div>
+```
+::::
+
 FlagOS-Compressor is a checkpoint conversion and quantization tool for local [Hugging Face](https://huggingface.co/docs) `safetensors` model directories.
 
 Use this documentation to install the tool, quantize model weights, convert checkpoints, calibrate outputs, and validate generated artifacts.
@@ -75,6 +101,14 @@ Recover from common configuration, validation, and model-family issues.
 :::
 
 ::::
+
+```{toctree}
+:caption: Release notes
+:maxdepth: 1
+:hidden:
+
+release-notes
+```
 
 ```{toctree}
 :caption: Tutorial
