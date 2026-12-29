@@ -1,0 +1,29 @@
+{
+  "image": "harbor.baai.ac.cn/plugin/vllm-plugin-fl@sha256:02b65e788e4ce2352ff1f41099744c33e196707b36a2e68461f78bfbe799a884",
+  "hardware_observed": "NVIDIA H20-3e",
+  "packages": {
+    "vllm": "0.32.0+cu129",
+    "torch": "2.13.0+cu129",
+    "transformers": "5.19.0",
+    "flagtree": "0.7.0+git317a0249",
+    "flag-gems": "5.4.0+g6fe7709e7717",
+    "flaggems-vllm": "0.1.0",
+    "vllm-plugin-fl": "0.5.0.dev0+g4856534"
+  },
+  "fl_source_commit": "4856534d270b96117c96d309a95ed9050417b9f5",
+  "fl_wheel_sha256": "2d6f54d5fe08fb1c641f5615a478ab8ba7bf9e6d6b84dfe1cef594af340aa1b3",
+  "environment": {
+    "VLLM_PLUGINS": "fl,flagos_compressor",
+    "USE_FLAGGEMS": "1",
+    "GEMS_VENDOR": "nvidia",
+    "USE_FLAGTUNE": "0",
+    "VLLM_USE_V2_MODEL_RUNNER": "1"
+  },
+  "required_runtime_options": {
+    "quantization": "flagos_compressor_cuda",
+    "linear_backend": "marlin",
+    "moe_backend": "marlin",
+    "enforce_eager": true
+  },
+  "release_status": "Recorded environment for inference/accuracy; full release performance qualification remains separate."
+}

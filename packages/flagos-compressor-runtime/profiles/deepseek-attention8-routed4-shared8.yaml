@@ -1,0 +1,37 @@
+version: 2
+method: gptq
+format: gptq
+select:
+  - target: attention
+    weight_format: int8
+    activation_bits: 16
+    strategy: group
+    group_size: 128
+  - target: moe
+    weight_format: int4
+    activation_bits: 16
+    strategy: group
+    group_size: 128
+  - target: moe.shared
+    weight_format: int8
+    activation_bits: 16
+    strategy: group
+    group_size: 128
+exclude:
+  # Grouped output projection needs per-group Hessians; retain BF16 in this release profile.
+  - name: '(^|\.)self_attn\.o_a_proj\.weight$'
+  - name: '(^|\.)in_proj_(a|b|ba)\.weight$'
+calibration:
+  samples: 256
+  sequence_length: 2048
+  seed: 42
+  unobserved_policy: error
+gptq:
+  symmetric: true
+  desc_act: false
+  true_sequential: true
+awq:
+  zero_point: false
+autoround:
+  iters: 200
+  batch_size: 8
