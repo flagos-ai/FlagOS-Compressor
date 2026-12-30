@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flagos-compressor"
-version = "0.1.0"
+version = "0.2.0"
 description = "FlagOS-Compressor: model-agnostic checkpoint conversion and INT4/INT8 quantization."
 requires-python = ">=3.10"
 dependencies = [
