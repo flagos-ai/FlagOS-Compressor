@@ -7,6 +7,7 @@ from torch import nn
 
 from flagos_compressor.calibration.awq_safety import (
     AWQConsumerDiscovery, AWQScalingCheck, AWQScaleTransaction,
+    AWQScalingToleranceError,
 )
 from flagos_compressor.calibration.mappings import infer_awq_mappings
 from flagos_compressor.calibration.runner import quantize_model_sequential
@@ -59,6 +60,83 @@ def force_scale(monkeypatch):
                         lambda *args, **kwargs: torch.tensor([0.5, 2.0] * 4))
 
 
+def test_expert_local_mappings_keep_shared_and_routed_pairs_and_dense_layers():
+    block = BranchedBlock()
+    mlp = block.mlp = nn.Module()
+    block.post_attention_layernorm = nn.LayerNorm(8)
+    expert = nn.Module()
+    expert.up_proj = nn.Linear(8, 8)
+    expert.down_proj = nn.Linear(8, 8)
+    mlp.experts = nn.ModuleList([expert])
+    mlp.shared_expert = copy.deepcopy(expert)
+    selected = {name for name, child in block.named_modules() if isinstance(child, nn.Linear)}
+    mappings = infer_awq_mappings(block, selected, mapping_scope="expert_local")
+    assert {mapping.previous_name for mapping in mappings} == {
+        "mlp.experts.0.up_proj", "mlp.shared_expert.up_proj"}
+    dense = BranchedBlock()
+    assert infer_awq_mappings(dense, selected, mapping_scope="expert_local") == infer_awq_mappings(dense, selected)
+
+
+def test_expert_local_mappings_use_custom_container_ownership():
+    class LocalExperts(nn.ModuleList):
+        def forward(self, inputs, indices, weights):
+            return inputs
+
+    block = BranchedBlock()
+    block.mlp = nn.Module()
+    block.mlp.local_experts = LocalExperts()
+    expert = nn.Module()
+    expert.up_proj = nn.Linear(8, 8)
+    expert.down_proj = nn.Linear(8, 8)
+    block.mlp.local_experts.append(expert)
+    block.post_attention_layernorm = nn.LayerNorm(8)
+    block.mlp.router = nn.Linear(8, 1)
+    selected = {name for name, child in block.named_modules() if isinstance(child, nn.Linear)}
+
+    mappings = infer_awq_mappings(block, selected, mapping_scope="expert_local")
+
+    assert [(item.previous_name, item.linear_names) for item in mappings] == [
+        ("mlp.local_experts.0.up_proj", ("mlp.local_experts.0.down_proj",)),
+    ]
+
+
+def test_expert_local_linearized_container_excludes_norm_and_router_mappings():
+    from flagos_compressor.calibration.moe import LinearExperts2D
+
+    source = nn.Module()
+    source.hidden_dim = 4
+    source.gate_up_proj = nn.Parameter(torch.ones(2, 8, 4))
+    source.down_proj = nn.Parameter(torch.ones(2, 4, 4))
+
+    block = nn.Module()
+    block.post_attention_layernorm = nn.LayerNorm(4)
+    block.mlp = nn.Module()
+    block.mlp.local_experts = LinearExperts2D(source)
+    block.mlp.router = nn.Linear(4, 2)
+    selected = {
+        name for name, child in block.named_modules() if isinstance(child, nn.Linear)
+    }
+
+    mappings = infer_awq_mappings(block, selected, mapping_scope="expert_local")
+
+    assert [
+        (item.previous_name, item.linear_names, item.expert_root)
+        for item in mappings
+    ] == [
+        (
+            "mlp.local_experts.0.up_proj",
+            ("mlp.local_experts.0.down_proj",),
+            "mlp.local_experts.0",
+        ),
+        (
+            "mlp.local_experts.1.up_proj",
+            ("mlp.local_experts.1.down_proj",),
+            "mlp.local_experts.1",
+        ),
+    ]
+    assert all("router" not in name for item in mappings for name in item.linear_names)
+
+
 @pytest.mark.parametrize("mode", ["direct", "view"])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_new_floating_branch_is_balanced_but_not_quantized(tmp_path, monkeypatch, mode, dtype):
@@ -78,6 +156,123 @@ def test_new_floating_branch_is_balanced_but_not_quantized(tmp_path, monkeypatch
     assert report["checked_samples"] == 1
     assert report["mappings"][0]["discovered"] == ["self_attn.auxiliary"]
     assert sample[1]["shared"] == {"calls": 0}
+
+
+def test_route_change_with_same_expert_counts_stops_verification():
+    from flagos_compressor.calibration.moe import LinearExperts2D
+    from flagos_compressor.calibration.runner import _run_samples
+
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            bank = nn.Module()
+            bank.down_proj = nn.Parameter(torch.ones(2, 4, 4))
+            bank.up_proj = nn.Parameter(torch.ones(2, 4, 4))
+            self.experts = LinearExperts2D(bank)
+            self.ids = torch.tensor([[0], [1]])
+
+        def forward(self, inputs):
+            return self.experts(inputs, self.ids, torch.ones_like(self.ids, dtype=inputs.dtype))
+
+    layer = RoutedBlock()
+    samples = [((torch.ones(2, 4),), {})]
+    device = torch.device("cpu")
+    check = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with check.capture_branches(layer):
+        _run_samples(layer, samples, device, before_forward=check.begin_sample, after_forward=check.observe)
+    layer.ids = layer.ids.flip(0)
+    with pytest.raises(RuntimeError, match="expert routing changed"):
+        check.verify(layer, samples, device)
+    assert "failure" not in check.report
+
+
+def test_native_expert_route_indices_are_checked():
+    from flagos_compressor.calibration.runner import _run_samples
+
+    class Expert(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.up_proj = nn.Linear(4, 4, bias=False)
+            self.down_proj = nn.Linear(4, 4, bias=False)
+
+        def forward(self, inputs):
+            return self.down_proj(self.up_proj(inputs))
+
+    class NativeExperts(nn.ModuleList):
+        def forward(self, inputs, indices, weights):
+            return self[0](inputs) * weights[..., :1]
+
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.experts = NativeExperts([Expert(), Expert()])
+            self.ids = torch.tensor([[0], [1]])
+
+        def forward(self, inputs):
+            return self.experts(inputs, self.ids, torch.ones_like(self.ids, dtype=inputs.dtype))
+
+    layer = RoutedBlock()
+    samples = [((torch.ones(2, 4),), {})]
+    check = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with check.capture_branches(layer):
+        _run_samples(layer, samples, torch.device("cpu"),
+                     before_forward=check.begin_sample, after_forward=check.observe)
+    check.verify(layer, samples, torch.device("cpu"))
+
+    assert check.report["routing_verified"] is True
+    assert check.report["checked_route_calls"] == 1
+
+    changed = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with changed.capture_branches(layer):
+        _run_samples(layer, samples, torch.device("cpu"),
+                     before_forward=changed.begin_sample, after_forward=changed.observe)
+    layer.ids = layer.ids.flip(0)
+    with pytest.raises(RuntimeError, match="expert routing changed"):
+        changed.verify(layer, samples, torch.device("cpu"))
+    assert changed.report["checked_route_calls"] == 1
+
+
+def test_unobservable_native_expert_routes_are_reported():
+    class UnobservableExperts(nn.ModuleList):
+        def forward(self, inputs):
+            return self[0](inputs)
+
+    class Expert(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.up_proj = nn.Linear(4, 4, bias=False)
+            self.down_proj = nn.Linear(4, 4, bias=False)
+
+        def forward(self, inputs):
+            return self.down_proj(self.up_proj(inputs))
+
+    class RoutedBlock(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.experts = UnobservableExperts([Expert(), Expert()])
+
+        def forward(self, inputs):
+            return self.experts(inputs)
+
+    from flagos_compressor.calibration.runner import _run_samples
+
+    layer = RoutedBlock()
+    samples = [((torch.ones(2, 4),), {})]
+    check = AWQScalingCheck(layer, samples, check_expert_routes=True)
+    with check.capture_branches(layer):
+        _run_samples(
+            layer,
+            samples,
+            torch.device("cpu"),
+            before_forward=check.begin_sample,
+            after_forward=check.observe,
+        )
+
+    check.verify(layer, samples, torch.device("cpu"))
+
+    assert check.report["state"] == "passed"
+    assert check.report["routing_verified"] is False
+    assert "route indices were not present" in check.report["routing_unverified_reason"]
 
 
 @pytest.mark.parametrize("mode", ["clone"])
@@ -500,3 +695,25 @@ def test_global_drift_remains_rejected_with_outlier_aware_local_bound():
     assert error['max_error_over_elementwise_tolerance'] < 1
     assert error['relative_rms_error'] > 0.02
     assert not passed
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32, torch.float64])
+def test_scaling_tolerance_error_keeps_metrics_and_dtype_limits(dtype):
+    layer = nn.Identity()
+    inputs = torch.ones(4, dtype=dtype)
+    samples = [((inputs,), {})]
+    check = AWQScalingCheck(layer, samples)
+    check.observe(0, inputs, {})
+    inputs.mul_(2)
+
+    with pytest.raises(AWQScalingToleranceError, match="sample 0, output") as raised:
+        check.verify(layer, samples, torch.device("cpu"))
+
+    error = raised.value
+    dtype_key = str(dtype).removeprefix("torch.")
+    limits = check.report["tolerances_by_output_dtype"]
+    assert error.sample_index == 0 and error.output == "output"
+    assert error.metrics["output_dtype"] == dtype_key
+    assert error.metrics["relative_rms_error"] == 1.0
+    assert error.tolerance == limits["float32" if dtype == torch.float64 else dtype_key]
+    assert check.report["failure"] == {"sample_index": 0, "output": "output", **error.metrics}

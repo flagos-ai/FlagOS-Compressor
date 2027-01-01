@@ -49,6 +49,19 @@ def test_identity_scale_does_not_round_zero_centered_weights(dtype):
     assert torch.equal(linear.weight, original)
 
 
+def test_bf16_zero_centered_identity_channel_preserves_small_parameter():
+    weight = torch.tensor([0.001, -0.002], dtype=torch.bfloat16)
+    norm = Qwen3_5RMSNorm(weight)
+    linear = nn.Linear(2, 2, bias=False, dtype=torch.bfloat16)
+    original_norm = norm.weight.detach().clone()
+    original_linear = linear.weight.detach().clone()
+
+    apply_awq_scale(norm, [linear], torch.ones(2))
+
+    assert torch.equal(norm.weight, original_norm)
+    assert torch.equal(linear.weight, original_linear)
+
+
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
 def test_representable_power_of_two_scales_preserve_routing_logits_exactly(dtype):
     torch.manual_seed(41)

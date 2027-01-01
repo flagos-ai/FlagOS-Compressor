@@ -343,7 +343,7 @@ def apply_awq_scale(
     linears: Iterable[nn.Module],
     scales: torch.Tensor,
 ) -> None:
-    """Apply AutoAWQ's algebraically equivalent scale transform."""
+    """Apply AWQ equalization to a producer and its direct consumers."""
     linears = list(linears)
     if not linears:
         raise ValueError("AWQ scaling requires at least one balance Linear")
