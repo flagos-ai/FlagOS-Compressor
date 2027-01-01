@@ -47,9 +47,16 @@ def _run_calibrated(args, policy) -> None:
         load_transformers_model,
     )
     from flagos_compressor.calibration.runner import quantize_model_sequential
-    from flagos_compressor.formats.native_quantized import save_native_quantized_model
+    from flagos_compressor.formats.native_quantized import (
+        prepare_w8a8_output,
+        save_w8a8,
+        save_native_quantized_model,
+    )
 
-    backend = build_backend(args.backend, args.device)
+    from flagos_compressor.core.parallel import validate_backend_device
+
+    validate_backend_device(args.backend, args.device)
+    backend = build_backend(args.backend, args.device, fallback_policy=args.fallback_policy)
     if not backend.is_available():
         raise RuntimeError(
             f"{backend.name.upper()} calibration requested but the backend is unavailable"
@@ -71,6 +78,16 @@ def _run_calibrated(args, policy) -> None:
             raise ValueError("First calibration device must match --device")
     checkpoints = None
     checkpoint_dir = getattr(args, "calibration_checkpoint_dir", None)
+    if policy.is_w8a8 and checkpoint_dir:
+        # Recovery state contains calibration data and must never ship with the model.
+        recovery = Path(checkpoint_dir).resolve()
+        if any(
+            recovery.is_relative_to(Path(path).resolve())
+            for path in (args.input, args.output)
+        ):
+            raise ValueError(
+                "Keep calibration checkpoints outside W8A8 source and output directories"
+            )
     with ExitStack() as stack:
         if devices:
             execution = CalibrationExecution(
@@ -80,6 +97,10 @@ def _run_calibrated(args, policy) -> None:
             )
             stack.callback(execution.close)
         model_source = stack.enter_context(_calibration_source(args.input, backend))
+        if policy.is_w8a8:
+            output_checkpoint = prepare_w8a8_output(
+                model_source, args.output, original_source=args.input
+            )
         model, tokenizer = load_transformers_model(
             model_source,
             trust_remote_code=policy.calibration.trust_remote_code,
@@ -133,6 +154,24 @@ def _run_calibrated(args, policy) -> None:
             checkpoints=checkpoints,
             release_finished=bool(execution is not None or checkpoints is not None),
         )
+        if policy.is_w8a8:
+            stats = save_w8a8(
+                output_checkpoint, args.output, model, quantized, policy,
+                calibration_blocks=len(batches),
+            )
+            logger.info("Done.")
+            logger.info("Method: %s", policy.method.upper())
+            logger.info("Strategy: %s", policy.strategy)
+            logger.info("W8A8 scale dtype: %s", policy.scale_dtype)
+            logger.info("W8A8 Linear modules: %d", stats.quantized_linears)
+            logger.info("Explicit RTN fallback modules: %d", stats.fallback_linears)
+            logger.info("Kept tensors: %d", stats.kept)
+            logger.info("Output tensors: %d", stats.output_tensors)
+            logger.info("Calibration blocks: %d", stats.calibration_blocks)
+            logger.info("Checkpoint format: %s", policy.format)
+            logger.info("Manifest: %s", Path(args.output) / "quantization_manifest.json")
+            logger.info("Report: %s", Path(args.output) / "quantization_report.json")
+            return
         autoround_config = None
         if policy.method == "autoround":
             from flagos_compressor.integrations.autoround import (

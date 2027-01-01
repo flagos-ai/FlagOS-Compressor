@@ -94,6 +94,26 @@ _STRIP_CONFIG_KEYS = (
 _BF16_FORMATS = {"bf16"}
 
 
+def _set_compressed_tensors_dtype(
+    config: dict,
+    model_dtype: str,
+    dtype_path: tuple[str | int, ...],
+) -> None:
+    target = config
+    try:
+        for key in dtype_path:
+            target = target[key]
+        if not isinstance(target, dict):
+            raise TypeError("dtype path does not identify a JSON object")
+    except (KeyError, IndexError, TypeError):
+        target = config
+    target["dtype"] = model_dtype
+    target["torch_dtype"] = model_dtype
+    if target is not config and ("dtype" in config or "torch_dtype" in config):
+        config["dtype"] = model_dtype
+        config["torch_dtype"] = model_dtype
+
+
 def _patch_engram_config(config: dict, plan: ExecutionPlan) -> None:
     """Select the Engram loader from final weights, including copied tensors."""
     final_dtypes = {
@@ -287,10 +307,14 @@ def _routed_moe_runtime_targets(
     return targets
 
 
-def _patch_compressed_tensors_config(
+def write_compressed_tensors_metadata(
     output_path: Path,
     plan: ExecutionPlan,
-) -> dict:
+    *,
+    architecture: str | None = None,
+    model_dtype: str | None = None,
+    dtype_path: tuple[str | int, ...] = (),
+) -> None:
     config_path = output_path / "config.json"
     if not config_path.exists():
         raise FileNotFoundError(
@@ -298,6 +322,9 @@ def _patch_compressed_tensors_config(
         )
     with config_path.open("r", encoding="utf-8") as f:
         config = json.load(f)
+
+    if architecture is not None:
+        config["architectures"] = [architecture]
 
     selected_by_scheme: dict[
         tuple[int, int, str, int | None], set[str]
@@ -381,13 +408,16 @@ def _patch_compressed_tensors_config(
     else:
         config.pop("flagos_source_quantization", None)
     _patch_engram_config(config, plan)
-    config["torch_dtype"] = "bfloat16"
+    if model_dtype is None:
+        config["torch_dtype"] = "bfloat16"
+    else:
+        _set_compressed_tensors_dtype(config, model_dtype, dtype_path)
     for key in (*_STRIP_CONFIG_KEYS, "expert_dtype"):
         config.pop(key, None)
     config["quantization_config"] = quantization_config
     with config_path.open("w", encoding="utf-8") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
-    return quantization_config
+    _write_quantization_manifest(output_path, plan, quantization_config)
 
 
 def _write_quantization_manifest(
@@ -834,8 +864,7 @@ def finalize_execution(
     checkpoint.write_index(output, weight_map, total_size=total_size)
     artifact_kind = plan.metadata.get("artifact_kind")
     if artifact_kind == "compressed_tensors":
-        quantization_config = _patch_compressed_tensors_config(output, plan)
-        _write_quantization_manifest(output, plan, quantization_config)
+        write_compressed_tensors_metadata(output, plan)
     else:
         _patch_bf16_config(output, plan)
     report.output_tensors = len(weight_map)

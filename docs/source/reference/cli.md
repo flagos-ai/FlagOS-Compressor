@@ -70,7 +70,7 @@ Per-selector mode is an alternate selection form. It uses clauses such as:
 --select attention=int8 activation-bits=8 strategy=channel scale-dtype=fp32
 ```
 
-Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format is `int4` or `int8`. Selector-local options reuse CLI names without `--`: `activation-bits`, `strategy`, `group-size`, `scale-dtype`, and `chunk-size`. Local `activation-bits` and `strategy` are required. Built-in and name rules are ordered, with the last matching rule winning; global exclusions are applied afterward. Do not mix selector-local clauses with the legacy homogeneous selection form.
+Each clause starts with `SELECTOR=WEIGHT_FORMAT`, where the weight format is `int4` or `int8`. Selector-local options reuse CLI names without `--`: `activation-bits`, `strategy`, `group-size`, `scale-dtype`, and `chunk-size`. Local `activation-bits` and `strategy` are required. Built-in and name rules are ordered, with the last matching rule winning; global exclusions are applied afterward. Use either plain selectors with one set of quantization options or clauses that specify options for each selector.
 
 GPTQ, AWQ, and AutoRound accept selector-local groupwise W4A16/W8A16
 clauses and export GPTQ-compatible tensors with calibration provenance.
@@ -96,11 +96,11 @@ The method determines the default format and restricts compatible formats:
 | Method | Format |
 |--------|--------|
 | `mse` | `compressed-tensors` |
-| `gptq` | `gptq` |
-| `awq` | `awq` |
-| `autoround` | `gptq` |
+| `gptq` | `gptq` for A16 or `compressed-tensors` for W8A8 |
+| `awq` | Native `awq` for W4A16/W8A16, GPTQ-compatible `gptq` for W8A16 or selector-local W4A16/W8A16, `compressed-tensors` for W8A8 |
+| `autoround` | `gptq` for A16, `compressed-tensors` for W8A8 |
 
-`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ, AWQ, and AutoRound currently support weight-only A16 and require group strategy. Native AutoAWQ GEMM currently supports only 4-bit weights and requires zero points.
+`--activation-bits 8` requires `--bits 8 --strategy channel`. Channel strategy currently supports INT8 only, and `--group-size` must be omitted. W8A16 channel is valid for ordinary Linear, attention, and shared-expert weights, but routed-expert weights require W8A16 group or the complete W8A8 policy. GPTQ A16, AWQ A16, and AutoRound A16 require group strategy. Native AWQ GEMM uses group strategy and zero points at both weight widths.
 
 ### Calibration options
 
@@ -112,6 +112,7 @@ The method determines the default format and restricts compatible formats:
 | `--calibration-seed` | integer | `42` | Sampling seed |
 | `--calibration-split` | string | `train` | Dataset split |
 | `--calibration-text-column` | string | `text` | Text field or dataset column |
+| `--calibration-checkpoint-dir` | path | none | Save or resume per-layer calibration state. For W8A8, keep this directory outside the input and output directories and resume with a new or empty output directory. |
 | `--calibration-unobserved-policy` | `error` or `rtn` | `error` | Fail on uncovered routed experts, or explicitly record RTN fallback weights |
 | `--trust-remote-code` / `--no-trust-remote-code` | flag | false | Allow remote Transformers model or tokenizer code when required; this is not passed to dataset loading |
 
@@ -138,11 +139,24 @@ The `datasets` optional dependency is needed for Hugging Face dataset names. Loc
 | `--awq-apply-clip` / `--no-awq-apply-clip` | flag | true | Enable output-MSE clipping |
 | `--awq-n-grid` | positive integer | `20` | Scaling search grid size |
 | `--awq-max-chunk-memory` | positive integer | `1073741824` | Maximum AWQ chunk memory in bytes |
+| `--awq-scale-mode` | `continuous`, `power_of_two` | `continuous` | Choose continuous or power-of-two AWQ scaling. |
+| `--awq-mapping-scope` | `all`, `expert_local` | `all` | Restrict equalization in MoE layers to projections within individual shared or routed experts. Dense layers keep their usual mappings. |
 
-AWQ requires group strategy and A16 activations. Legacy GEMM exports require
-4-bit weights and zero points. Selector-local GPTQ-compatible exports support
-W4/W8; W8 is symmetric. Set `--no-awq-zero-point` when the target loader also
-requires symmetric W4. Check support for per-module overrides in that runtime.
+Recipes accept the corresponding keys `awq.scale_mode` and `awq.mapping_scope`.
+The layer report records the chosen scale mode and mapping scope.
+
+AWQ uses three output paths:
+
+- Native AWQ GEMM exports W4A16/W8A16 with group strategy and A16 activations.
+  Native GEMM packing requires `awq.zero_point: true` for both weight widths.
+- GPTQ-compatible AWQ exports use A16 activations and group strategy. Global
+  W8A16 and selector-local W4A16/W8A16 are supported; W8 is symmetric. For
+  GPTQ-compatible W4 exports, set `--no-awq-zero-point` when the target loader
+  also requires symmetric W4.
+- AWQ W8A8 uses channel strategy, A8 activations, and `compressed-tensors`.
+  Omit `--group-size` and set `awq.zero_point: false`.
+
+Check support for per-module overrides in the target runtime.
 
 ### AutoRound options
 
@@ -157,8 +171,9 @@ requires symmetric W4. Check support for per-module overrides in that runtime.
 | `--autoround-momentum` | non-negative float | `0.0` | Optimizer momentum |
 | `--autoround-minmax-tuning` / `--no-autoround-minmax-tuning` | flag | true | Enable min/max tuning |
 | `--autoround-quantized-input` / `--no-autoround-quantized-input` | flag | true | Enable quantized-input cascading |
+| `--autoround-low-memory` / `--no-autoround-low-memory` | flag | false | Recompute quantized linears and accumulate AutoRound gradients on CPU. |
 
-AutoRound uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
+AutoRound A16 uses the GPTQ tensor ABI while retaining `autoround` algorithm provenance. The optional `official-autoround` extra provides the official package integration.
 When importing an official AutoRound JSON configuration, the bridge recognizes
 `scheme`, `bits`, `group_size`, `iters`, `nsamples`, `seqlen`, and both
 `enable_quantized_input` and the official historical spelling
@@ -172,6 +187,12 @@ imported values.
 | `--backend` | string | `cpu` | Backend name exposed by the local PyTorch environment |
 | `--device` | string | backend default | Device identifier. Mutually exclusive with `--devices` |
 | `--devices` | space-separated list | none | Parallel shard execution on these devices. Supports MSE quantization only; calibrated methods require `--device`. Mutually exclusive with `--device` |
+
+Use `quantize --strict-backend` for device validation. Backend-managed operations
+then raise on accelerator execution failures. Quantization otherwise allows
+these operations to retry on CPU. Sequential calibration and parallel workers
+still require the requested devices to be available. Direct PyTorch calls
+require a device trace to verify kernel placement.
 
 The built-in examples are `cpu`, `cuda`, `npu`, `mlu`, and `musa`. Other registered PyTorch device extensions may be used with their actual backend name. An unavailable accelerator can trigger CPU fallback in the non-calibrated execution path. Treat fallback as functional evidence, not target-device performance evidence.
 

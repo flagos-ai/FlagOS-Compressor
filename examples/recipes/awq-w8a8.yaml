@@ -1,0 +1,20 @@
+version: 2
+method: awq
+format: compressed-tensors
+bits: 8
+activation_bits: 8
+strategy: channel
+select:
+  - linear
+calibration:
+  data: /path/to/calibration.jsonl
+  samples: 128
+  sequence_length: 512
+  seed: 42
+  text_column: text
+awq:
+  zero_point: false
+  duo_scaling: true
+  apply_clip: true
+  n_grid: 20
+  max_chunk_memory: 1073741824

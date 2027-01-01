@@ -64,8 +64,11 @@ class HfSafetensorsCheckpoint:
                 if name != "__metadata__":
                     yield name, shard, metadata
 
-    def save_shard(self, output_path: str | Path, shard: str, state_dict: dict) -> None:
-        save_file(state_dict, str(Path(output_path) / shard))
+    def save_shard(
+        self, output_path: str | Path, shard: str, state_dict: dict,
+        *, metadata: dict[str, str] | None = None,
+    ) -> None:
+        save_file(state_dict, str(Path(output_path) / shard), metadata=metadata)
 
     def copy_auxiliary_files(self, output_path: str | Path) -> None:
         output = Path(output_path)

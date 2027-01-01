@@ -26,7 +26,7 @@ FP32 or BF16.
 
 GPTQ is a calibrated weight-only method. It collects a running Hessian from representative activations, applies Cholesky-based error feedback, and can use activation ordering. True-sequential mode quantizes projection groups in sequence so later groups see the effect of earlier quantization.
 
-GPTQ uses the tensor ABI containing `qweight`, `qzeros`, `scales`, and `g_idx`. Its defaults are:
+GPTQ A16 uses the tensor ABI containing `qweight`, `qzeros`, `scales`, and `g_idx`. Its defaults are:
 
 - block size `128`
 - damp percent `0.01`
@@ -35,30 +35,38 @@ GPTQ uses the tensor ABI containing `qweight`, `qzeros`, `scales`, and `g_idx`. 
 - `true_sequential=true`
 - `symmetric=true`
 
-GPTQ currently supports weight-only A16 group quantization and maps to the native GPTQ format. Whether a runtime can load a particular GPTQ artifact depends on the loader, projection shapes, and kernel implementation.
+GPTQ currently supports weight-only A16 group quantization and maps it to the native GPTQ format. Whether a runtime can load a particular GPTQ artifact depends on the loader, projection shapes, and kernel implementation.
+
+GPTQ W8A8 uses symmetric per-channel INT8 weights and dynamic per-token INT8 activations in `compressed-tensors` format. Omit `group_size`. Both logical zero points are zero.
 
 ## AWQ
 
-AWQ is a calibrated method that searches activation-aware scaling candidates and can apply output-MSE clipping. Its native GEMM path uses asymmetric zero points and GEMM-oriented packing.
+AWQ is a calibrated method that searches activation-aware scaling candidates and can apply output-MSE clipping.
 
-The current policy requires:
+The current policy supports three output paths:
 
-- 4-bit weights
-- A16 activations
-- group strategy
-- zero points enabled
+- Native AWQ GEMM exports W4A16/W8A16 with A16 activations and group strategy.
+  Native GEMM stores group zero points in `qzeros` and requires
+  `awq.zero_point: true` for both weight widths.
+- GPTQ-compatible AWQ exports use A16 activations and group strategy. Global
+  W8A16 and selector-local W4A16/W8A16 are supported; W8 uses symmetric weights.
+- AWQ W8A8 uses A8 activations, channel strategy, and `compressed-tensors`.
+  It uses symmetric per-channel INT8 weights and dynamic per-token INT8
+  activations, and requires `awq.zero_point: false`.
 
-The defaults include duo scaling, output clipping, a 20-point search grid, and a 1 GiB maximum chunk-memory setting. AWQ maps to the native AWQ format. The target runtime must support the corresponding AWQ GEMM ABI.
+The defaults include duo scaling, output clipping, a 20-point search grid, and a 1 GiB maximum chunk-memory setting.
 
 ## AutoRound
 
 AutoRound optimizes learnable rounding offsets and can tune quantization ranges with min/max updates. Quantized-input cascading lets later optimization steps consume quantized inputs. The current integration runs on a single device and uses settings for iterations, learning rates, batch size, gradient accumulation, momentum, min/max tuning, and quantized-input cascading.
 
-AutoRound currently requires symmetric weights, A16 activations, and group strategy. It uses the GPTQ tensor ABI for storage but retains `algorithm: autoround` provenance in the output metadata. Algorithm choice and packing format are separate concerns. An official AutoRound JSON configuration can supply method settings, while explicit CLI and recipe values take precedence.
+For W4A16 and W8A16, AutoRound currently requires symmetric weights, A16 activations, and group strategy. It uses the GPTQ tensor ABI for storage but retains `algorithm: autoround` provenance in the output metadata. Algorithm choice and packing format are separate concerns. An official AutoRound JSON configuration can supply method settings, while explicit CLI and recipe values take precedence.
 The official AutoRound package is optional and loaded lazily only for explicit
 reference or parity workflows. Native execution does not import it. Exported
 metadata uses `provider: flagos-compressor` while retaining official-compatible
 field names.
+
+AutoRound W8A8 uses symmetric per-channel INT8 weights and dynamic per-token INT8 activations.
 
 ## Method and format mapping
 
@@ -67,9 +75,9 @@ The implementation enforces this mapping:
 | Method | Output format |
 |--------|---------------|
 | MSE | `compressed-tensors` |
-| GPTQ | `gptq` |
-| AWQ | `awq` |
-| AutoRound | `gptq` with AutoRound provenance |
+| GPTQ | `gptq` for A16 or `compressed-tensors` for W8A8 |
+| AWQ | Native `awq` for W4A16/W8A16, GPTQ-compatible `gptq` for W8A16 or selector-local W4A16/W8A16, `compressed-tensors` for W8A8 |
+| AutoRound | `gptq` for A16 or `compressed-tensors` for W8A8, with AutoRound provenance |
 
 The format is inferred from the method when omitted. An incompatible explicit format is rejected.
 

@@ -9,9 +9,11 @@ from typing import Any
 
 import torch
 from torch import nn
+from torch.utils.checkpoint import checkpoint
 
 from .moe import LinearExperts2D
 from ..quantizers.autoround import AutoRoundLinear, fake_quantize_symmetric
+from ..quantizers.w8a8 import fake_quantize_input
 
 logger = logging.getLogger(__name__)
 
@@ -80,12 +82,25 @@ def _pre_hooks(module, inputs):
     for key, hook in module._forward_pre_hooks.items():
         if key in module._forward_pre_hooks_with_kwargs:
             result = hook(module, (inputs,), {})
+            # W8A8 replay may replace the single Linear input before the batched GEMM.
+            if result is not None and isinstance(module, nn.Linear):
+                args, kwargs = result
+                if (
+                    len(args) == 1 and not kwargs
+                    and isinstance(args[0], torch.Tensor)
+                    and args[0].shape == inputs.shape
+                    and args[0].dtype == inputs.dtype
+                    and args[0].device == inputs.device
+                ):
+                    inputs = args[0]
+                    continue
         else:
             result = hook(module, (inputs,))
         if result is not None:
             raise NotImplementedError(
                 "Grouped calibration requires observation-only forward hooks"
             )
+    return inputs
 
 
 def _post_hooks(module, inputs, output):
@@ -108,8 +123,14 @@ def _group_weight(modules):
             "Grouped experts must have homogeneous Linear or AutoRound wrappers"
         )
     first = modules[0]
-    if any((m.bits, m.group_size) != (first.bits, first.group_size) for m in modules):
+    if any(
+        (m.bits, m.group_size, m.channel_scale_dtype)
+        != (first.bits, first.group_size, first.channel_scale_dtype)
+        for m in modules
+    ):
         raise ValueError("A grouped expert chunk must use one quantization scheme")
+    if first.channel_scale_dtype is not None:
+        return torch.stack([m.channel_weight() for m in modules])
     shape = (len(modules), *first.linear.weight.shape)
     weight = torch.stack([m.linear.weight for m in modules]).flatten(0, 1)
     value = torch.stack([m.value for m in modules]).flatten(0, 1)
@@ -130,14 +151,33 @@ def _group_weight(modules):
 
 
 def _group_linear(modules, padded, counts):
+    # Gate and up projections share the same rows, but may have different hooks.
+    original = padded
     for i, (module, count) in enumerate(zip(modules, counts)):
-        _pre_hooks(module, padded[i, :count])
+        rows = original[i, :count]
+        prepared = _pre_hooks(module, rows)
+        if prepared is not rows:
+            if padded is original:
+                padded = original.clone()
+            padded[i, :count] = prepared
         if isinstance(module, AutoRoundLinear):
             module.num_forwards += 1
             if torch.is_grad_enabled():
                 module.num_optimization_rows += count
-    weight = _group_weight(modules)
-    output = torch.bmm(padded, weight.transpose(1, 2))
+    first = modules[0]
+
+    def multiply(inputs):
+        weight = _group_weight(modules)
+        if isinstance(first, AutoRoundLinear) and first.channel_scale_dtype is not None:
+            inputs = fake_quantize_input(inputs)
+        return torch.bmm(inputs, weight.transpose(1, 2))
+
+    if isinstance(first, AutoRoundLinear) and first.low_memory and torch.is_grad_enabled():
+        output = checkpoint(
+            multiply, padded, use_reentrant=False, preserve_rng_state=False
+        )
+    else:
+        output = multiply(padded)
     biases = [
         m.linear.bias if isinstance(m, AutoRoundLinear) else m.bias for m in modules
     ]

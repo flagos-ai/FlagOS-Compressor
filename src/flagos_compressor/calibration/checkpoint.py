@@ -101,11 +101,11 @@ def _encode_results(results):
 
 
 def _decode_results(values):
-    from .runner import NativeQuantizedLayer
+    from .runner import NativeQuantizedLayer, W8A8ChannelWeights
     from ..packing.autogptq import AutoGPTQPacked
     from ..packing.autoawq import AutoAWQPacked
 
-    types = {c.__name__: c for c in [AutoGPTQPacked, AutoAWQPacked]}
+    types = {c.__name__: c for c in [AutoGPTQPacked, AutoAWQPacked, W8A8ChannelWeights]}
     return {
         name: NativeQuantizedLayer(
             packed=types[record["packed_type"]](**record["packed"]),

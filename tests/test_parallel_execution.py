@@ -2,13 +2,14 @@ import json
 import multiprocessing as mp
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
 from flagos_compressor.cli.main import main
-from flagos_compressor.core.parallel import normalize_devices
+from flagos_compressor.core.parallel import normalize_devices, validate_backend_device
 from flagos_compressor.core.validation import validate_artifact
 
 
@@ -212,6 +213,55 @@ def test_device_backend_mismatch_and_cli_mutual_exclusion():
     with pytest.raises(SystemExit):
         main(["quantize", "--input", "unused", "--output", "unused", "--device", "cuda:0",
               "--devices", "cuda:1", "--dry-run"])
+
+
+@pytest.mark.parametrize("backend,device", [("cuda", "cpu"), ("cpu", "cuda:0")])
+def test_single_device_backend_mismatch_is_rejected(backend, device):
+    with pytest.raises(ValueError, match="does not match"):
+        validate_backend_device(backend, device)
+
+
+@pytest.mark.parametrize(
+    "backend,device",
+    [("cuda", "cpu"), ("cpu", "cuda"), ("cpu", "cuda:0")],
+)
+def test_strict_backend_cli_rejects_mismatched_single_device(tmp_path, backend, device):
+    source, output = tmp_path / "source", tmp_path / "output"
+    make_fused_source(source)
+    with pytest.raises(ValueError, match="does not match"):
+        main([
+            "quantize",
+            "--input", str(source),
+            "--output", str(output),
+            "--select", "linear",
+            "--bits", "8",
+            "--activation-bits", "8",
+            "--strategy", "channel",
+            "--backend", backend,
+            "--device", device,
+            "--strict-backend",
+        ])
+
+
+@pytest.mark.parametrize("backend,device", [("cuda", "cpu"), ("cpu", "cuda:0")])
+def test_calibration_entry_rejects_mismatched_device_before_backend(
+    monkeypatch, backend, device
+):
+    """Calibration must share the same explicit backend/device validation."""
+    import flagos_compressor.cli.quantize as quantize_cli
+
+    monkeypatch.setattr(
+        quantize_cli,
+        "build_backend",
+        lambda *args, **kwargs: pytest.fail("backend construction must not run"),
+    )
+    args = SimpleNamespace(
+        backend=backend,
+        device=device,
+        fallback_policy="error",
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        quantize_cli._run_calibrated(args, object())
 
 
 def abrupt_worker(*args):

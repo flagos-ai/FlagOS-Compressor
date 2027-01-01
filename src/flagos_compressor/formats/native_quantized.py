@@ -1,20 +1,56 @@
-"""Write GPTQ- and AWQ-compatible native safetensors checkpoints."""
+"""Write safetensors checkpoints from calibrated models."""
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
 from typing import Any
 
 from huggingface_hub import split_torch_state_dict_into_shards
-from safetensors.torch import save_file
 import torch
 from torch import nn
 
-from flagos_compressor.calibration.runner import NativeQuantizedLayer
+from flagos_compressor.calibration.runner import NativeQuantizedLayer, W8A8ChannelWeights
+from flagos_compressor.core.dtypes import dtype_name
+from flagos_compressor.core.model_dtype import infer_model_dtype
+from flagos_compressor.core.plan import ExecutionPlan, FormatSpec
+from flagos_compressor.core.planner import compressed_tensors_format
+from flagos_compressor.core.policy import CalibrationPolicy, QuantizationPolicy
+from flagos_compressor.core.profile import TensorInfo
+from flagos_compressor.formats.compressed_tensors import CompressedTensorsW8A8ChannelwiseFormat
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
 from flagos_compressor.packing.autogptq import AutoGPTQPacked
+from flagos_compressor.quantizers.w8a8 import valid_channel_scales
+
+
+@dataclass(frozen=True)
+class CalibratedExportStats:
+    """Count exported modules and serialized tensor names, including aliases."""
+
+    quantized_linears: int
+    fallback_linears: int
+    kept: int
+    output_tensors: int
+    calibration_blocks: int
+
+    @classmethod
+    def from_export(
+        cls,
+        quantized: dict[str, NativeQuantizedLayer],
+        *,
+        kept: int,
+        output_tensors: int,
+        calibration_blocks: int,
+    ) -> CalibratedExportStats:
+        return cls(
+            quantized_linears=len(quantized),
+            fallback_linears=sum(layer.algorithm == "rtn" for layer in quantized.values()),
+            kept=kept,
+            output_tensors=output_tensors,
+            calibration_blocks=calibration_blocks,
+        )
 
 
 def _quantized_tensors(
@@ -23,6 +59,14 @@ def _quantized_tensors(
     tensors: dict[str, torch.Tensor] = {}
     for prefix, result in quantized.items():
         packed = result.packed
+        if isinstance(packed, W8A8ChannelWeights):
+            if not valid_channel_scales(packed.weight_scale):
+                raise ValueError(f"{prefix}.weight_scale must be finite and strictly positive")
+            artifact = CompressedTensorsW8A8ChannelwiseFormat.from_quantized(
+                f"{prefix}.weight", packed.weight, packed.weight_scale
+            )
+            tensors.update(artifact.tensors)
+            continue
         tensors[f"{prefix}.qweight"] = packed.qweight.contiguous().cpu()
         tensors[f"{prefix}.qzeros"] = packed.qzeros.contiguous().cpu()
         tensors[f"{prefix}.scales"] = packed.scales.contiguous().cpu()
@@ -31,17 +75,26 @@ def _quantized_tensors(
     return tensors
 
 
-def _state_for_export(
+def _export_state_and_kept(
     model: nn.Module,
     quantized: dict[str, NativeQuantizedLayer],
-) -> dict[str, torch.Tensor]:
+) -> tuple[dict[str, torch.Tensor], int]:
     removed = {f"{prefix}.weight" for prefix in quantized}
     state = {
         name: tensor.detach().cpu()
         for name, tensor in model.state_dict().items()
         if name not in removed and tensor.device.type != "meta"
     }
-    state.update(_quantized_tensors(quantized))
+    generated = _quantized_tensors(quantized)
+    state.update(generated)
+    return state, len(state) - len(generated)
+
+
+def _state_for_export(
+    model: nn.Module,
+    quantized: dict[str, NativeQuantizedLayer],
+) -> dict[str, torch.Tensor]:
+    state, _ = _export_state_and_kept(model, quantized)
     return state
 
 
@@ -194,6 +247,132 @@ def _patch_config(
     return quantization_config
 
 
+def _write_state_dict_shards(
+    checkpoint: HfSafetensorsCheckpoint,
+    state: dict[str, torch.Tensor], output: Path, filename_pattern: str, max_shard_size: int | str,
+):
+    split = split_torch_state_dict_into_shards(
+        state,
+        filename_pattern=filename_pattern,
+        max_shard_size=max_shard_size,
+    )
+    for filename, names in split.filename_to_tensors.items():
+        shard: dict[str, torch.Tensor] = {}
+        seen_storage: set[int] = set()
+        for name in names:
+            tensor = state[name]
+            storage = tensor.untyped_storage()
+            storage_id = storage.data_ptr()
+            tensor_nbytes = tensor.numel() * tensor.element_size()
+            # Safetensors rejects shared backing stores and partial views.
+            # Clone only those tensors inside the current shard, keeping peak
+            # export memory bounded by max_shard_size.
+            if (
+                storage_id in seen_storage
+                or tensor.storage_offset() != 0
+                or storage.nbytes() != tensor_nbytes
+            ):
+                tensor = tensor.clone(memory_format=torch.contiguous_format)
+            elif not tensor.is_contiguous():
+                tensor = tensor.contiguous()
+            shard[name] = tensor
+            seen_storage.add(storage_id)
+        checkpoint.save_shard(output, filename, shard, metadata={"format": "pt"})
+    return split
+
+
+def prepare_w8a8_output(model_source, destination, *, original_source=None):
+    from flagos_compressor.core.executor import _prepare_output
+
+
+    output = Path(destination).resolve()
+    if output.is_relative_to(Path(original_source or model_source).resolve()):
+        raise ValueError("Quantized output must be outside the source checkpoint")
+    if output.exists() and any(output.iterdir()):
+        raise FileExistsError(f"Use a new or empty checkpoint directory: {output}")
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "_INCOMPLETE").touch(exist_ok=False)
+    checkpoint = _prepare_output(model_source, output)
+    (output / "calibration_report.json").unlink(missing_ok=True)
+    return checkpoint
+
+
+def _calibration_metadata(calibration: CalibrationPolicy) -> dict[str, Any]:
+    """Keep calibration texts and source identifiers out of distributed checkpoints."""
+    data = calibration.data
+    if isinstance(data, tuple):
+        source_type = "inline"
+    elif isinstance(data, str):
+        source_type = "file" if Path(data).exists() else "dataset"
+    else:
+        source_type = None
+    return {
+        "source_type": source_type,
+        "samples": calibration.samples,
+        "sequence_length": calibration.sequence_length,
+        "seed": calibration.seed,
+    }
+
+
+def save_w8a8(
+    checkpoint: HfSafetensorsCheckpoint,
+    destination: str | Path,
+    model: nn.Module,
+    quantized: dict[str, NativeQuantizedLayer],
+    policy: QuantizationPolicy,
+    *,
+    calibration_blocks: int,
+) -> CalibratedExportStats:
+    from flagos_compressor.core.executor import write_compressed_tensors_metadata
+
+    if not quantized:
+        raise ValueError(f"{policy.method.upper()} W8A8 selectors did not match any Linear modules")
+    output = Path(destination)
+    controls = getattr(policy, policy.method)
+    plan = ExecutionPlan(metadata={"algorithm": {"name": policy.method, **asdict(controls)}})
+    fmt = compressed_tensors_format(policy)
+    for name, weight in model.named_parameters(remove_duplicate=False):
+        if not name.endswith(".weight") or weight.ndim != 2:
+            continue
+        dtype = str(weight.dtype).removeprefix("torch.")
+        info = TensorInfo(name, tuple(weight.shape), dtype, "", weight.element_size())
+        if name.removesuffix(".weight") in quantized:
+            plan.add_action(info, input_format=FormatSpec(dtype), output_format=fmt)
+        else:
+            plan.kept_tensors.append(info)
+    model_dtype, dtype_path = infer_model_dtype(model)
+    write_compressed_tensors_metadata(
+        output,
+        plan,
+        architecture=type(model).__name__,
+        model_dtype=dtype_name(model_dtype),
+        dtype_path=dtype_path,
+    )
+    state, kept = _export_state_and_kept(model, quantized)
+    split = _write_state_dict_shards(checkpoint, state, output, "model{suffix}.safetensors", "5GB")
+    # The index counts serialized tensors, including both names of a tied weight.
+    total_size = sum(t.numel() * t.element_size() for t in state.values())
+    checkpoint.write_index(output, split.tensor_to_filename, total_size=total_size)
+    stats = CalibratedExportStats.from_export(
+        quantized,
+        kept=kept,
+        output_tensors=len(split.tensor_to_filename),
+        calibration_blocks=calibration_blocks,
+    )
+    report = {
+        "method": policy.method, "format": "compressed-tensors",
+        "quantized_linears": stats.quantized_linears,
+        "fallback_linears": stats.fallback_linears,
+        "weight_zero_point": 0, "activation_zero_point": 0,
+        "group_size": "full input width per output channel",
+        "calibration": _calibration_metadata(policy.calibration),
+        "calibration_blocks": stats.calibration_blocks,
+    }
+    (output / "quantization_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (output / "_INCOMPLETE").unlink()
+    return stats
+
+
 def save_native_quantized_model(
     source_path: str | Path,
     output_path: str | Path,
@@ -315,33 +494,7 @@ def save_native_quantized_model(
         if expected_packing == "gptq" and not per_module
         else "model{suffix}.safetensors"
     )
-    split = split_torch_state_dict_into_shards(
-        state,
-        filename_pattern=filename_pattern,
-        max_shard_size=max_shard_size,
-    )
-    for filename, names in split.filename_to_tensors.items():
-        shard: dict[str, torch.Tensor] = {}
-        seen_storage: set[int] = set()
-        for name in names:
-            tensor = state[name]
-            storage = tensor.untyped_storage()
-            storage_id = storage.data_ptr()
-            tensor_nbytes = tensor.numel() * tensor.element_size()
-            # Safetensors rejects shared backing stores and partial views.
-            # Clone only those tensors inside the current shard, keeping peak
-            # export memory bounded by max_shard_size.
-            if (
-                storage_id in seen_storage
-                or tensor.storage_offset() != 0
-                or storage.nbytes() != tensor_nbytes
-            ):
-                tensor = tensor.clone(memory_format=torch.contiguous_format)
-            elif not tensor.is_contiguous():
-                tensor = tensor.contiguous()
-            shard[name] = tensor
-            seen_storage.add(storage_id)
-        save_file(shard, str(output / filename), metadata={"format": "pt"})
+    split = _write_state_dict_shards(checkpoint, state, output, filename_pattern, max_shard_size)
     # The hub planner counts shared storage once, but the safetensors writer
     # above clones aliases (e.g. tied embedding/lm_head). Count serialized
     # tensor payloads so both index variants describe the actual files.
@@ -412,4 +565,4 @@ def save_native_quantized_model(
     )
 
 
-__all__ = ["save_native_quantized_model"]
+__all__ = ["prepare_w8a8_output", "save_w8a8", "save_native_quantized_model"]

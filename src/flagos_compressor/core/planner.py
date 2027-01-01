@@ -126,6 +126,31 @@ def _fused_bank_module(tensor: TensorInfo) -> str:
     return tensor.effective_name.rsplit(".", 1)[0]
 
 
+def compressed_tensors_format(policy: QuantizationPolicy, **expert_layout) -> FormatSpec:
+    if policy.is_w8a8:
+        name = "compressed_tensors_w8a8_channelwise"
+        if expert_layout:
+            name += "_moe_fused"
+    elif expert_layout:
+        name = f"compressed_tensors_int{policy.num_bits}_moe_fused"
+    elif policy.strategy == "channel":
+        name = "compressed_tensors_int8_channelwise"
+    else:
+        name = f"compressed_tensors_int{policy.num_bits}_groupwise"
+
+    params = {
+        "quantizer": policy.method,
+        "num_bits": policy.num_bits,
+        "activation_num_bits": policy.activation_num_bits,
+        "strategy": policy.strategy,
+        "group_size": policy.group_size,
+        "scale_dtype": policy.scale_dtype if policy.is_w8a8 else "bfloat16",
+    }
+    if policy.method == "mse":
+        params.update(n_candidates=policy.n_candidates, chunk_size=policy.chunk_size)
+    return FormatSpec(name, {**params, **expert_layout})
+
+
 def _plan_fused_moe_expert(
     plan: ExecutionPlan,
     tensor: TensorInfo,
@@ -179,29 +204,9 @@ def _plan_fused_moe_expert(
     plan.add_action(
         tensor,
         input_format=FormatSpec("bf16"),
-        output_format=FormatSpec(
-            (
-                "compressed_tensors_w8a8_channelwise_moe_fused"
-                if policy.is_w8a8
-                else f"compressed_tensors_int{policy.num_bits}_moe_fused"
-            ),
-            {
-                "quantizer": policy.method,
-                "num_bits": policy.num_bits,
-                "activation_num_bits": policy.activation_num_bits,
-                "scale_dtype": (
-                    policy.scale_dtype if policy.is_w8a8 else "bfloat16"
-                ),
-                "strategy": policy.strategy,
-                "group_size": policy.group_size,
-                "n_candidates": policy.n_candidates,
-                "chunk_size": policy.chunk_size,
-                "proj_kind": proj_kind,
-                "layout": layout.name,
-                "num_experts": num_experts,
-                "out_features": out_features,
-                "in_features": in_features,
-            },
+        output_format=compressed_tensors_format(
+            policy, proj_kind=proj_kind, layout=layout.name, num_experts=num_experts,
+            out_features=out_features, in_features=in_features,
         ),
         rule_name=f"user_selected_int{policy.num_bits}_moe",
     )
@@ -365,31 +370,7 @@ def build_quantize_plan(
             plan.add_action(
                 tensor,
                 input_format=input_format,
-                output_format=FormatSpec(
-                    (
-                        "compressed_tensors_w8a8_channelwise"
-                        if policy.is_w8a8
-                        else (
-                            "compressed_tensors_int8_channelwise"
-                            if policy.strategy == "channel"
-                            else f"compressed_tensors_int{policy.num_bits}_groupwise"
-                        )
-                    ),
-                    {
-                        "quantizer": policy.method,
-                        "num_bits": policy.num_bits,
-                        "activation_num_bits": policy.activation_num_bits,
-                        "scale_dtype": (
-                            policy.scale_dtype
-                            if policy.is_w8a8
-                            else "bfloat16"
-                        ),
-                        "strategy": policy.strategy,
-                        "group_size": policy.group_size,
-                        "n_candidates": policy.n_candidates,
-                        "chunk_size": policy.chunk_size,
-                    },
-                ),
+                output_format=compressed_tensors_format(policy),
                 rule_name=f"user_selected_int{policy.num_bits}",
             )
         else:
@@ -527,30 +508,10 @@ def build_per_selector_plan(
                 f"{logical_shape[1]}; INT4 pack-quantized storage requires "
                 "in_features divisible by 8"
             )
-        if rule.is_w8a8:
-            output_format = "compressed_tensors_w8a8_channelwise"
-        elif rule.strategy == "channel":
-            output_format = "compressed_tensors_int8_channelwise"
-        else:
-            output_format = f"compressed_tensors_int{num_bits}_groupwise"
         plan.add_action(
             tensor,
             input_format=input_format,
-            output_format=FormatSpec(
-                output_format,
-                {
-                    "quantizer": "mse",
-                    "num_bits": num_bits,
-                    "activation_num_bits": rule.activation_num_bits,
-                    "scale_dtype": (
-                        rule.scale_dtype if rule.is_w8a8 else "bfloat16"
-                    ),
-                    "strategy": rule.strategy,
-                    "group_size": group_size,
-                    "n_candidates": policy.n_candidates,
-                    "chunk_size": rule.chunk_size,
-                },
-            ),
+            output_format=compressed_tensors_format(effective_policy),
             rule_name=f"selected_{rule.label}_{rule.scheme}",
         )
         selected_by_scheme[scheme].append(tensor.effective_name)

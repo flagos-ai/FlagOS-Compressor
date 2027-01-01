@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -10,6 +11,12 @@ from typing import Any
 
 import torch
 from torch import nn
+
+from flagos_compressor.quantizers.w8a8 import (
+    fake_quantize_channel_int8,
+    fake_quantize_input,
+    quantized_linear_inputs,
+)
 
 
 @dataclass(frozen=True)
@@ -27,7 +34,7 @@ def pseudo_quantize_awq(
     group_size: int = 128,
     zero_point: bool = True,
 ) -> AWQTensorResult:
-    """Match AutoAWQ ``pseudo_quantize_tensor`` for a 2D weight."""
+    """AWQ group-wise asymmetric fake quantization for a 2D weight."""
     if weight.dim() != 2:
         raise ValueError("AWQ requires a 2D weight")
     if bits not in (4, 8):
@@ -133,10 +140,12 @@ def search_awq_scale(
     *,
     kwargs: dict[str, Any] | None = None,
     group_size: int = 128,
+    bits: int = 4,
     zero_point: bool = True,
     duo_scaling: bool = True,
     n_grid: int = 20,
     max_chunk_memory: int = 1024 * 1024 * 1024,
+    channel_scale_dtype: torch.dtype | None = None,
     linear_schemes: list[tuple[int, int, bool]] | None = None,
     scale_mode: str = "continuous",
     previous: nn.Module | None = None,
@@ -151,13 +160,18 @@ def search_awq_scale(
     schemes = (
         linear_schemes
         if linear_schemes is not None
-        else [(4, group_size, zero_point)] * len(linears)
+        else [(bits, group_size, zero_point)] * len(linears)
     )
     if len(schemes) != len(linears) or any(
         bits not in (4, 8) or group <= 0 or linear.in_features % group
         for linear, (bits, group, _) in zip(linears, schemes)
     ):
         raise ValueError("AWQ scale search requires one valid scheme per Linear")
+    if channel_scale_dtype is not None and any(
+        bits != 8 or zero or group != linear.in_features
+        for linear, (bits, group, zero) in zip(linears, schemes)
+    ):
+        raise ValueError("AWQ W8A8 requires symmetric per-output-channel INT8 weights")
     kwargs = dict(kwargs or {})
     device = next(module.parameters()).device
     inputs = inputs.to(device)
@@ -212,9 +226,13 @@ def search_awq_scale(
     best_error = float("inf")
     best_scales: torch.Tensor | None = None
 
-    for grid_index in range(n_grid):
+    # Score the identity transform first so ties preserve the original weights.
+    first_index = -1 if channel_scale_dtype is not None else 0
+    for grid_index in range(first_index, n_grid):
         ratio = grid_index / n_grid
-        if duo_scaling:
+        if grid_index == -1:
+            scales = torch.ones_like(input_mean)
+        elif duo_scaling:
             scales = (
                 input_mean.pow(ratio) / (weight_mean.pow(1 - ratio) + 1e-4)
             ).clamp(min=1e-4)
@@ -234,37 +252,43 @@ def search_awq_scale(
                 # fake quantization, while retaining FP32 scale statistics.
                 local_scale_view = scale_view.to(linear.weight.device)
                 scaled = (linear.weight.data * local_scale_view).to(linear.weight.dtype)
-                linear.weight.copy_(
-                    pseudo_quantize_awq(
+                if channel_scale_dtype is not None:
+                    linear.weight.copy_(fake_quantize_channel_int8(scaled, channel_scale_dtype))
+                else:
+                    rounded = pseudo_quantize_awq(
                         scaled,
                         bits=local_bits,
                         group_size=local_group,
                         zero_point=local_zero_point,
-                    ).weight
-                    / local_scale_view
-                )
+                    )
+                    linear.weight.copy_(rounded.weight / local_scale_view)
 
             if execution is not None:
                 execution.map_linears(enumerate(linears), quantize_candidate)
             else:
                 for index, linear in enumerate(linears):
                     quantize_candidate(index, linear)
-            if reference_chunks is None:
-                candidate = forward()
-                error = _mse_chunked(reference, candidate, max_chunk_memory)
-            else:
-                squared_error, elements = 0.0, 0
-                for reference_chunk, candidate in zip(
-                    reference_chunks, replay_outputs(inputs), strict=True
-                ):
-                    count = candidate.numel()
-                    squared_error += (
-                        _mse_chunked(reference_chunk, candidate, max_chunk_memory)
-                        * count
-                    )
-                    elements += count
-                    del candidate
-                error = squared_error / max(elements, 1)
+            # Only mapped W8A8 consumers see Q_a(X/S), including chunked replay.
+            with (
+                quantized_linear_inputs(linears, scales)
+                if channel_scale_dtype is not None else nullcontext()
+            ):
+                if reference_chunks is None:
+                    candidate = forward()
+                    error = _mse_chunked(reference, candidate, max_chunk_memory)
+                else:
+                    squared_error, elements = 0.0, 0
+                    for reference_chunk, candidate in zip(
+                        reference_chunks, replay_outputs(inputs), strict=True
+                    ):
+                        count = candidate.numel()
+                        squared_error += (
+                            _mse_chunked(reference_chunk, candidate, max_chunk_memory)
+                            * count
+                        )
+                        elements += count
+                        del candidate
+                    error = squared_error / max(elements, 1)
             if error < best_error:
                 best_error = error
                 best_scales = scales.detach().clone()
@@ -278,17 +302,50 @@ def search_awq_scale(
 
 
 @torch.no_grad()
+def search_w8a8_clip(
+    weight: torch.Tensor,
+    inputs: torch.Tensor,
+    *,
+    scale_dtype: torch.dtype,
+    n_grid: int,
+    sample_tokens: int = 512,
+    output_chunk_size: int = 256,
+) -> torch.Tensor:
+    """Score per-channel clipping against the floating output, including A8 error."""
+    features = inputs.reshape(-1, weight.shape[1])
+    stride = max(1, (len(features) + sample_tokens - 1) // sample_tokens)
+    features = features[::stride].to(weight.device)
+    rounded_inputs = fake_quantize_input(features)
+    results = []
+    for current in weight.split(output_chunk_size):
+        reference = features.matmul(current.T).float()
+        maximum = current.abs().amax(dim=1, keepdim=True)
+        best = maximum
+        minimum_error = torch.full_like(maximum, torch.inf, dtype=torch.float32)
+        for index in range(max(1, n_grid // 2)):
+            limit = maximum * (1 - index / n_grid)
+            rounded = fake_quantize_channel_int8(current.clamp(-limit, limit), scale_dtype)
+            output = rounded_inputs.matmul(rounded.T)
+            error = (output.float() - reference).square().mean(dim=0).view(-1, 1)
+            better = error < minimum_error
+            best = torch.where(better, limit, best)
+            minimum_error = torch.where(better, error, minimum_error)
+        results.append(best)
+    return torch.cat(results).unsqueeze(-1).cpu()
+
+
+@torch.no_grad()
 def search_awq_clip(
     weight: torch.Tensor,
     inputs: torch.Tensor,
     *,
     group_size: int = 128,
+    bits: int = 4,
     zero_point: bool = True,
     n_grid: int = 20,
     max_shrink: float = 0.5,
     sample_tokens: int = 512,
     output_chunk_size: int = 256,
-    bits: int = 4,
 ) -> torch.Tensor:
     """Return AutoAWQ per-output/per-group symmetric clipping maxima."""
     if weight.dim() != 2 or inputs.shape[-1] != weight.shape[1]:
@@ -343,7 +400,7 @@ def apply_awq_scale(
     linears: Iterable[nn.Module],
     scales: torch.Tensor,
 ) -> None:
-    """Apply AutoAWQ's algebraically equivalent scale transform."""
+    """Apply AWQ equalization to a producer and its direct consumers."""
     linears = list(linears)
     if not linears:
         raise ValueError("AWQ scaling requires at least one balance Linear")
@@ -393,6 +450,7 @@ __all__ = [
     "apply_awq_scale",
     "pseudo_quantize_awq",
     "search_awq_clip",
+    "search_w8a8_clip",
     "search_awq_scale",
     "should_skip_awq_clip",
 ]

@@ -3,6 +3,7 @@ import copy
 import pytest
 import torch
 from torch import nn
+from flagos_compressor.core.policy import QuantizationPolicy
 
 from flagos_compressor.packing.autoawq import pack_autoawq_gemm
 from flagos_compressor.quantizers.awq import (
@@ -57,6 +58,32 @@ def test_autoawq_gemm_pack_round_trip():
     torch.testing.assert_close(
         reconstructed, quantized.weight, atol=2e-3, rtol=2e-3
     )
+
+
+def test_awq_w8a16_pseudo_quantize_and_pack():
+    torch.manual_seed(17)
+    weight = torch.randn(8, 16)
+    quantized = pseudo_quantize_awq(weight, bits=8, group_size=8, zero_point=True)
+    assert quantized.zeros is not None
+    packed = pack_autoawq_gemm(
+        quantized.weight,
+        quantized.scales,
+        quantized.zeros,
+        bits=8,
+        group_size=8,
+    )
+    assert packed.qweight.shape == (16, 2)
+    assert packed.qzeros.shape == (2, 2)
+    assert packed.scales.shape == (2, 8)
+    assert packed.scales.dtype == torch.float16
+
+
+def test_awq_w8a16_policy_is_accepted():
+    policy = QuantizationPolicy(
+        selections=("linear",), method="awq", num_bits=8, group_size=128
+    )
+    assert policy.activation_num_bits == 16
+    assert policy.format == "awq"
 
 
 def test_awq_scale_and_clip_search_return_channelwise_values():

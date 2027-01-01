@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-from contextlib import nullcontext
 import json
 import logging
 from pathlib import Path
@@ -19,7 +20,7 @@ from flagos_compressor.calibration.awq_safety import (
 )
 from flagos_compressor.calibration.inputs import LayerKwargs, samples_with_layer_kwargs
 from flagos_compressor.calibration.mappings import (
-    gptq_sequential_groups,
+    _routed_expert_owners, gptq_sequential_groups,
     infer_awq_mappings,
 )
 from flagos_compressor.calibration.modeling import (
@@ -27,7 +28,9 @@ from flagos_compressor.calibration.modeling import (
     move_to_device,
     prepare_forward_kwargs,
 )
+from flagos_compressor.calibration.parallel import place_layer
 from flagos_compressor.core.policy import QuantizationPolicy
+from flagos_compressor.core.dtypes import parse_w8a8_scale_dtype
 from flagos_compressor.inspect.tensor_classifier import classify_weight
 from flagos_compressor.packing.autoawq import AutoAWQPacked, pack_autoawq_gemm
 from flagos_compressor.packing.autogptq import AutoGPTQPacked, pack_autogptq
@@ -37,10 +40,14 @@ from flagos_compressor.quantizers.awq import (
     pseudo_quantize_awq,
     search_awq_clip,
     search_awq_scale,
+    search_w8a8_clip,
     should_skip_awq_clip,
 )
 from flagos_compressor.quantizers.autoround import AutoRoundLinear, SignSGD
 from flagos_compressor.quantizers.gptq import GPTQQuantizer
+from flagos_compressor.quantizers.w8a8 import (
+    NonFiniteError, quantize_channel_int8, quantized_linear_inputs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +65,19 @@ def _observe_gptq_batch(quantizer, inputs, coverage, name):
 
 
 @dataclass(frozen=True)
+class W8A8ChannelWeights:
+    """Signed INT8 weight [out, in] and per-channel scale [out, 1]."""
+
+    weight: torch.Tensor
+    weight_scale: torch.Tensor
+
+
+@dataclass(frozen=True)
 class NativeQuantizedLayer:
     """A quantized layer with independent algorithm and checkpoint packing."""
 
     algorithm: str
-    packed: AutoGPTQPacked | AutoAWQPacked
+    packed: AutoGPTQPacked | AutoAWQPacked | W8A8ChannelWeights
     packing: str | None = None
     fallback_from: str | None = None
     fallback_reason: str | None = None
@@ -108,26 +123,7 @@ def _validate_fused_moe_selection(
 
 def _routed_expert_linear_names(layer: nn.Module) -> set[str]:
     """Return native and linearized routed projections, excluding shared experts."""
-    from flagos_compressor.calibration.moe import LinearExperts2D
-
-    names = {
-        name
-        for name, module in layer.named_modules()
-        if name
-        and isinstance(module, nn.Linear)
-        and "moe.routed" in classify_weight(f"{name}.weight")[1]
-    }
-    # Also retain ownership-based discovery for linearized banks with custom
-    # paths that do not carry the conventional ``experts`` name.
-    for root, module in layer.named_modules():
-        if not isinstance(module, LinearExperts2D):
-            continue
-        names.update(
-            f"{root}.{name}" if root else name
-            for name, child in module.named_modules()
-            if name and isinstance(child, nn.Linear)
-        )
-    return names
+    return set(_routed_expert_owners(layer))
 
 
 def _require_routed_expert_coverage(
@@ -170,13 +166,14 @@ def _pack_awq_result(linear, result, policy):
                 result.weight,
                 result.scales,
                 result.zeros,
+                bits=policy.num_bits,
                 group_size=int(policy.group_size),
                 scale_dtype=torch.float16,
             ),
             "awq",
         )
     # The AWQ algorithm is independent of serialization. GPTQ-compatible
-    # packing supports both W4 and W8 without inventing an 8-bit AWQ GEMM ABI.
+    # packing supports per-module W4 and W8 overrides.
     zeros = (
         result.zeros
         if result.zeros is not None
@@ -199,9 +196,9 @@ def _pack_awq_result(linear, result, policy):
 
 
 def _awq_zero_point(policy):
-    # vLLM's native GPTQ W8 kernels require symmetric weights. Preserve the
-    # existing asymmetric W4 AWQ scheme, and explicitly report W8 symmetry.
-    return policy.awq.zero_point and policy.num_bits == 4
+    # Native AWQ GEMM stores zero points for both W4 and W8.
+    # GPTQ-compatible W8 packing uses symmetric weights.
+    return policy.awq.zero_point and (policy.format == "awq" or policy.num_bits == 4)
 
 
 @torch.no_grad()
@@ -211,7 +208,14 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
         raise RuntimeError("RTN fallback must be explicitly enabled")
     from flagos_compressor.quantizers.rtn import quantize_rtn
 
-    if policy.method == "awq":
+    if policy.method in {"gptq", "awq", "autoround"} and policy.is_w8a8:
+        codes, scales = quantize_channel_int8(
+            linear.weight, parse_w8a8_scale_dtype(policy.scale_dtype)
+        )
+        rounded = codes.float() * scales.float()
+        packed = W8A8ChannelWeights(weight=codes.cpu(), weight_scale=scales.cpu())
+        packing = "compressed-tensors"
+    elif policy.method == "awq":
         result = pseudo_quantize_awq(
             linear.weight,
             bits=policy.num_bits,
@@ -219,6 +223,7 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
             zero_point=_awq_zero_point(policy),
         )
         packed, packing = _pack_awq_result(linear, result, policy)
+        rounded = result.weight
     else:
         result = quantize_rtn(
             linear.weight,
@@ -235,7 +240,8 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
             scale_dtype=linear.weight.dtype,
         )
         packing = "gptq"
-    linear.weight.copy_(result.weight)
+        rounded = result.weight
+    linear.weight.copy_(rounded)
     if hasattr(coverage, "fallbacks"):
         coverage.fallbacks[name] = {
             "method": "rtn",
@@ -303,13 +309,35 @@ def _linear_settings(layer_name, layer, linears, policy):
     for name, linear in linears.items():
         _, tags = classify_weight(f"{layer_name}.{name}.weight")
         settings[name] = policy.settings_for_name(f"{layer_name}.{name}.weight", tags)
-        _validate_native_shapes({name: linear}, settings[name])
+        if not settings[name].is_w8a8:
+            _validate_native_shapes({name: linear}, settings[name])
     if policy.target_scheme_rules:
         from flagos_compressor.calibration.plan import validate_layer_schemes
 
         validate_layer_schemes(layer_name, layer, settings)
     _validate_fused_moe_selection(layer_name, layer, set(linears))
     return settings
+
+
+@torch.no_grad()
+def _validate_finite_weights(layer_name: str, linears: dict[str, nn.Linear]) -> None:
+    # Experts can reside on different devices. Read back one batch per device.
+    checks = defaultdict(dict)
+    for name, linear in linears.items():
+        weight = linear.weight
+        checks[weight.device][name] = torch.isfinite(weight).all()
+    for group in checks.values():
+        for name, valid in zip(group, torch.stack(list(group.values())).tolist()):
+            if not valid:
+                raise ValueError(f"Cannot quantize {layer_name}.{name}.weight: non-finite weights")
+
+
+@contextmanager
+def _weight_context(module_name: str):
+    try:
+        yield
+    except NonFiniteError as exc:
+        raise ValueError(f"Cannot quantize {module_name}.weight: {exc}") from exc
 
 
 @torch.no_grad()
@@ -321,8 +349,6 @@ def _run_samples(
     before_forward=None,
     after_forward=None,
 ) -> None:
-    from .parallel import place_layer
-
     place_layer(layer, device)
     for index, (args, kwargs) in enumerate(samples):
         moved_args = move_to_device(args, device)
@@ -373,9 +399,10 @@ def quantize_layer_gptq(
         else [list(linears)]
     )
     results: dict[str, NativeQuantizedLayer] = {}
-    from .parallel import place_layer
-
     place_layer(layer, device)
+    if policy.is_w8a8:
+        _validate_finite_weights(layer_name, linears)
+    quantized_linears: list[nn.Linear] = []
     for group in groups:
         quantizers = {
             name: GPTQQuantizer(
@@ -394,7 +421,9 @@ def quantize_layer_gptq(
             for name in group
         ]
         try:
-            _run_samples(layer, samples, device)
+            # Only earlier groups should contribute A8 error to this group's Hessian.
+            with quantized_linear_inputs(quantized_linears) if quantized_linears else nullcontext():
+                _run_samples(layer, samples, device)
         finally:
             for handle in handles:
                 handle.remove()
@@ -411,22 +440,34 @@ def quantize_layer_gptq(
         )
         for name in group:
             linear = linears[name]
-            if name in missing:
-                results[f"{layer_name}.{name}"] = _rtn_fallback(
-                    linear,
-                    settings[name],
-                    name,
-                    coverage,
-                    reason="no_calibration_input",
+            with _weight_context(f"{layer_name}.{name}"):
+                if name in missing:
+                    results[f"{layer_name}.{name}"] = _rtn_fallback(
+                        linear,
+                        settings[name],
+                        name,
+                        coverage,
+                        reason="no_calibration_input",
+                    )
+                    continue
+                result = quantizers[name].quantize(
+                    block_size=policy.gptq.block_size,
+                    damp_percent=policy.gptq.damp_percent,
+                    group_size=settings[name].group_size,
+                    desc_act=policy.gptq.desc_act,
+                    static_groups=policy.gptq.static_groups,
+                    scale_dtype=parse_w8a8_scale_dtype(settings[name].scale_dtype),
+                )
+            if policy.is_w8a8:
+                linear.weight.copy_(result.weight.float() * result.scales.float())
+                results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
+                    "gptq",
+                    W8A8ChannelWeights(
+                        weight=result.weight.cpu(), weight_scale=result.scales.cpu(),
+                    ),
+                    packing="compressed-tensors", num_bits=8, symmetric=True,
                 )
                 continue
-            result = quantizers[name].quantize(
-                block_size=policy.gptq.block_size,
-                damp_percent=policy.gptq.damp_percent,
-                group_size=int(settings[name].group_size or -1),
-                desc_act=policy.gptq.desc_act,
-                static_groups=policy.gptq.static_groups,
-            )
             linear.weight.data.copy_(result.weight)
             packed = pack_autogptq(
                 result.weight,
@@ -442,6 +483,8 @@ def quantize_layer_gptq(
                 num_bits=settings[name].num_bits,
                 group_size=settings[name].group_size,
             )
+        if policy.is_w8a8:
+            quantized_linears.extend(linears[name] for name in group)
     return results
 
 
@@ -559,6 +602,9 @@ def quantize_layer_autoround(
         raise ValueError("AutoRound requires at least one calibration sample")
     linears = selected_linears(layer_name, layer, policy)
     settings = _linear_settings(layer_name, layer, linears, policy)
+    if policy.is_w8a8 and linears:
+        place_layer(layer, device)
+        _validate_finite_weights(layer_name, linears)
     # Count the existing full reference pass rather than repeated optimizer
     # minibatches, so coverage does not increase merely by raising iters.
     handles = (
@@ -593,8 +639,6 @@ def quantize_layer_autoround(
 
     # Preserve the routed set before AutoRound replaces the Linear modules.
     routed_expert_linears = _routed_expert_linear_names(layer)
-    from .parallel import place_layer
-
     place_layer(layer, device)
     original_grad_state = [
         (parameter, parameter.requires_grad) for parameter in layer.parameters()
@@ -606,7 +650,8 @@ def quantize_layer_autoround(
         name: AutoRoundLinear(
             linear,
             bits=settings[name].num_bits,
-            group_size=int(settings[name].group_size or -1),
+            group_size=linear.in_features if policy.is_w8a8 else int(settings[name].group_size),
+            channel_scale_dtype=parse_w8a8_scale_dtype(policy.scale_dtype) if policy.is_w8a8 else None,
             enable_minmax_tuning=policy.autoround.enable_minmax_tuning,
             low_memory=policy.autoround.low_memory,
         )
@@ -745,6 +790,8 @@ def quantize_layer_autoround(
             best_parameters = _snapshot_autoround_parameters(
                 wrappers, on_device=execution is not None
             )
+        if policy.is_w8a8 and not best_parameters:
+            raise ValueError(f"AutoRound found no finite calibration loss for {layer_name}")
 
         if hasattr(coverage, "optimization_input_rows"):
             coverage.optimization_input_rows = {
@@ -768,20 +815,32 @@ def quantize_layer_autoround(
         with torch.no_grad():
             for name, wrapper in wrappers.items():
                 if name in missing:
-                    results[f"{layer_name}.{name}"] = _rtn_fallback(
-                        linears[name],
-                        settings[name],
-                        name,
-                        coverage,
-                        reason="no_optimization_input",
-                    )
+                    with _weight_context(f"{layer_name}.{name}"):
+                        results[f"{layer_name}.{name}"] = _rtn_fallback(
+                            linears[name],
+                            settings[name],
+                            name,
+                            coverage,
+                            reason="no_optimization_input",
+                        )
                     continue
                 best_value, best_minimum, best_maximum = best_parameters[name]
                 wrapper.value.copy_(best_value.to(device))
                 wrapper.min_scale.copy_(best_minimum.to(device))
                 wrapper.max_scale.copy_(best_maximum.to(device))
-                quantized = wrapper.quantized()
                 linear = linears[name]
+                if policy.is_w8a8:
+                    codes, scales = wrapper.channel_codes()
+                    if not torch.isfinite(codes).all():
+                        raise ValueError(f"Non-finite AutoRound codes for {layer_name}.{name}.weight")
+                    linear.weight.copy_(codes * scales.float())
+                    results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
+                        "autoround",
+                        W8A8ChannelWeights(codes.to(torch.int8).cpu(), scales.cpu()),
+                        packing="compressed-tensors", num_bits=8, symmetric=True,
+                    )
+                    continue
+                quantized = wrapper.quantized()
                 linear.weight.copy_(quantized.weight)
                 g_idx = torch.arange(
                     linear.in_features,
@@ -810,11 +869,10 @@ def quantize_layer_autoround(
         for parameter, requires_grad in original_grad_state:
             parameter.requires_grad_(requires_grad)
 
-    quantized_outputs = forward_layer_samples(
-        layer,
-        input_samples,
-        device=device,
-    )
+    # The restored linears contain rounded weights. Quantize their inputs too
+    # when collecting the hidden states for the next block.
+    with quantized_linear_inputs(linears.values()) if policy.is_w8a8 else nullcontext():
+        quantized_outputs = forward_layer_samples(layer, input_samples, device=device)
     logger.info("%s AutoRound best calibration loss: %.6g", layer_name, best_loss)
     return results, fp_outputs, quantized_outputs
 
@@ -836,13 +894,16 @@ def quantize_layer_awq(
             scaling_report.update(state="skipped", reason="no_selected_linears")
         return {}
     settings = _linear_settings(layer_name, layer, linears, policy)
-    from .parallel import place_layer
-
     place_layer(layer, device)
+    if policy.is_w8a8:
+        _validate_finite_weights(layer_name, linears)
+    scale_dtype = parse_w8a8_scale_dtype(policy.scale_dtype) if policy.is_w8a8 else None
     modules = dict(layer.named_modules())
-    mappings = infer_awq_mappings(layer, set(linears))
+    mappings = infer_awq_mappings(layer, set(linears), mapping_scope=policy.awq.mapping_scope)
     discovery = AWQConsumerDiscovery(layer, mappings)
-    scaling_check = AWQScalingCheck(layer, samples)
+    routed_selected = _routed_expert_linear_names(layer) & set(linears)
+    check_routes = bool(routed_selected)
+    scaling_check = AWQScalingCheck(layer, samples, check_expert_routes=check_routes)
     scaling_check.report["scale_mode"] = policy.awq.scale_mode
     if scaling_report is not None:
         scaling_report.update(scaling_check.report)
@@ -882,11 +943,14 @@ def quantize_layer_awq(
         for handle in handles:
             handle.remove()
     mappings, scaling_check.report["mappings"] = discovery.resolve()
+
     inputs = {
         name: torch.cat(nonempty, dim=0)
         for name, values in features.items()
         if (nonempty := [value for value in values if value.numel()])
     }
+    features.clear()
+
     for name in linears:
         if name in inputs:
             _observe_rows(coverage, name, inputs[name])
@@ -898,10 +962,14 @@ def quantize_layer_awq(
         unobserved_policy=policy.calibration.unobserved_policy,
     )
 
-    try:
+    report = scaling_check.report
+    report["mapping_scope"] = policy.awq.mapping_scope
+
+    def verify_scales():
+        scaled_inputs = inputs.copy()
         with AWQScaleTransaction(layer) as transaction:
             for mapping in mappings:
-                if mapping.input_name not in inputs:
+                if mapping.input_name not in scaled_inputs:
                     continue
                 previous = modules[mapping.previous_name]
                 search_linears = [linears[name] for name in mapping.quantized_names]
@@ -911,31 +979,43 @@ def quantize_layer_awq(
                 scales = search_awq_scale(
                     inspect_module,
                     search_linears,
-                    inputs[mapping.input_name],
+                    scaled_inputs[mapping.input_name],
                     group_size=int(policy.group_size or 128),
+                    bits=policy.num_bits,
                     zero_point=policy.awq.zero_point,
                     duo_scaling=policy.awq.duo_scaling,
                     n_grid=policy.awq.n_grid,
                     max_chunk_memory=policy.awq.max_chunk_memory,
+                    channel_scale_dtype=scale_dtype,
                     scale_mode=policy.awq.scale_mode,
                     previous=previous,
                     execution=getattr(layer, "_calibration_execution", None),
                     linear_schemes=[
                         (
                             settings[name].num_bits,
-                            int(settings[name].group_size),
+                            settings[name].group_size or linears[name].in_features,
                             _awq_zero_point(settings[name]),
                         )
                         for name in mapping.quantized_names
                     ],
                 )
+                # Skip identity transforms even on zero-centered norms, where
+                # adding and subtracting one in storage precision can lose bits.
+                if policy.is_w8a8 and torch.all(scales == 1):
+                    continue
                 apply_awq_scale(previous, balance, scales)
                 scaling_check.branch_exclusions.add(mapping.previous_name)
                 scaling_check.report["applied_mappings"] += 1
                 for name in mapping.linear_names:
-                    if name in inputs:
-                        inputs[name].div_(scales.view(1, -1))
+                    if name in scaled_inputs:
+                        scaled_inputs[name].div_(scales.view(1, -1))
             scaling_check.verify(layer, samples, device)
+        return scaled_inputs
+
+    try:
+        scaling_check.branch_exclusions.clear()
+        report.update(applied_mappings=0, scale_strategy="searched")
+        inputs = verify_scales()
     except Exception as exc:
         scaling_check.report.update(state="failed", error=str(exc), weights_restored=True)
         raise
@@ -946,14 +1026,19 @@ def quantize_layer_awq(
         def clip_linear(name, linear):
             if name not in inputs or should_skip_awq_clip(name):
                 return
-            maximum = search_awq_clip(
-                linear.weight,
-                inputs[name],
-                group_size=int(settings[name].group_size or 128),
-                zero_point=_awq_zero_point(settings[name]),
-                n_grid=policy.awq.n_grid,
-                bits=settings[name].num_bits,
-            )
+            if policy.is_w8a8:
+                maximum = search_w8a8_clip(
+                    linear.weight, inputs[name], scale_dtype=scale_dtype, n_grid=policy.awq.n_grid
+                )
+            else:
+                maximum = search_awq_clip(
+                    linear.weight,
+                    inputs[name],
+                    group_size=int(settings[name].group_size or 128),
+                    zero_point=_awq_zero_point(settings[name]),
+                    n_grid=policy.awq.n_grid,
+                    bits=settings[name].num_bits,
+                )
             apply_awq_clip(linear.weight, maximum)
 
         if execution is None:
@@ -964,8 +1049,18 @@ def quantize_layer_awq(
 
     def pack_linear(name, linear):
         if name in missing:
-            return _rtn_fallback(
-                linear, settings[name], name, coverage, reason="no_calibration_input"
+            with _weight_context(f"{layer_name}.{name}"):
+                return _rtn_fallback(
+                    linear, settings[name], name, coverage, reason="no_calibration_input"
+                )
+        if policy.is_w8a8:
+            with _weight_context(f"{layer_name}.{name}"):
+                codes, scales = quantize_channel_int8(linear.weight, scale_dtype)
+            linear.weight.copy_(codes.float() * scales.float())
+            return NativeQuantizedLayer(
+                "awq",
+                W8A8ChannelWeights(codes.cpu(), scales.cpu()),
+                packing="compressed-tensors", num_bits=8, symmetric=True,
             )
         quantized = pseudo_quantize_awq(
             linear.weight,
@@ -1108,7 +1203,11 @@ def quantize_model_sequential(
             else:
                 raise ValueError(f"Sequential runner does not support {policy.method}")
             all_results.update(results)
-            if policy.method != "autoround":
+            if policy.method in {"gptq", "awq"} and policy.is_w8a8:
+                linears = selected_linears(layer_name, layer, policy)
+                with quantized_linear_inputs(linears.values()):
+                    samples = forward_layer_samples(layer, samples, device=device)
+            elif policy.method != "autoround":
                 samples = forward_layer_samples(layer, samples, device=device)
         layer.cpu()
         if checkpoints is not None:
@@ -1148,6 +1247,7 @@ def quantize_model_sequential(
 
 __all__ = [
     "NativeQuantizedLayer",
+    "W8A8ChannelWeights",
     "quantize_layer_awq",
     "quantize_layer_autoround",
     "quantize_layer_gptq",

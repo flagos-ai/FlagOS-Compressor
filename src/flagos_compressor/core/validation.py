@@ -11,6 +11,7 @@ from flagos_compressor.core.dtypes import (
     parse_w8a8_scale_dtype,
 )
 from flagos_compressor.io.hf_checkpoint import HfSafetensorsCheckpoint
+from flagos_compressor.quantizers.w8a8 import valid_channel_scales
 
 
 class _DynamicGPTQRules:
@@ -62,6 +63,16 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
             "native_method": None, "native_algorithm": None, "native_quantized_tensors": 0,
         }
     checkpoint = HfSafetensorsCheckpoint(path)
+    manifest_path = path / "quantization_manifest.json"
+    manifest = None
+    w8a8_scales = set()
+    if manifest_path.exists():
+        with manifest_path.open("r", encoding="utf-8") as f:
+            manifest = json.load(f)
+        w8a8_scales = {
+            spec["scale"] for spec in manifest.get("tensors", {}).values()
+            if spec.get("format") == "compressed-tensors-int-quantized-int8" and "scale" in spec
+        }
     errors: list[str] = []
     observed: set[str] = set()
     tensor_meta: dict[str, tuple[tuple[int, ...], torch.dtype]] = {}
@@ -80,6 +91,9 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
                 f"extra={sorted(actual-expected)[:3]}"
             )
         observed.update(actual)
+        for name in actual & w8a8_scales:
+            if not valid_channel_scales(state[name]):
+                errors.append(f"{name} must be finite and strictly positive")
         tensor_meta.update({name: (tuple(tensor.shape), tensor.dtype) for name, tensor in state.items()})
         logical_shape_values.update(
             {
@@ -98,7 +112,6 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
     if indexed_size is not None and int(indexed_size) != total_size:
         errors.append(f"metadata.total_size={indexed_size} but actual size is {total_size}")
 
-    manifest_path = path / "quantization_manifest.json"
     int4_tensors = 0
     int8_tensors = 0
     observed_quant_bits: set[int] = set()
@@ -123,9 +136,7 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
         ),
         "compressed-tensors-int-quantized-int8": (8, torch.int8, None, False),
     }
-    if manifest_path.exists():
-        with manifest_path.open("r", encoding="utf-8") as f:
-            manifest = json.load(f)
+    if manifest is not None:
         schema = manifest.get("schema")
         if schema != "flagos-compressor.provenance.v1":
             errors.append("Unsupported quantization manifest schema")
@@ -399,7 +410,7 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
                 )
 
     config_path = path / "config.json"
-    if not manifest_path.exists() and config_path.exists():
+    if manifest is None and config_path.exists():
         with config_path.open("r", encoding="utf-8") as f:
             config = json.load(f)
         quant_config = config.get("quantization_config") or {}
@@ -411,7 +422,7 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
             ).lower()
             bits = int(quant_config.get("bits", 0))
             group_size = int(quant_config.get("group_size", 0))
-            if bits not in ({4, 8} if candidate_method == "gptq" else {4}):
+            if bits not in {4, 8}:
                 errors.append(
                     f"Unsupported native {candidate_method.upper()} bit width: {bits}"
                 )
@@ -550,7 +561,7 @@ def validate_artifact(model_path: str | Path, *, allow_incomplete: bool = False)
         "total_size": total_size,
         "int4_tensors": int4_tensors,
         "int8_tensors": int8_tensors,
-        "has_manifest": manifest_path.exists(),
+        "has_manifest": manifest is not None,
         "native_method": native_method,
         "native_algorithm": native_algorithm,
         "native_quantized_tensors": native_quantized_tensors,

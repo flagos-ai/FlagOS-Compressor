@@ -51,23 +51,27 @@ def test_merge_preserves_independent_sequences_and_sequence_only_positions():
         merge_samples(samples)
 
 
-@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("scheme", [None, "w4a16", "w8a8"])
 @pytest.mark.parametrize("devices", [("cpu",), ("cpu:0", "cpu:1")])
 def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
-    wrapped, devices
+    scheme, devices
 ):
     torch.manual_seed(9)
     original = experts()
-    if wrapped:
-        for i, expert in enumerate(original):
+    if scheme:
+        w8a8 = scheme == "w8a8"
+        for expert in original:
             for name in ["gate_proj", "up_proj", "down_proj"]:
+                linear = getattr(expert, name)
                 setattr(
                     expert,
                     name,
                     AutoRoundLinear(
-                        getattr(expert, name),
-                        bits=4,
-                        group_size=8,
+                        linear,
+                        bits=8 if w8a8 else 4,
+                        group_size=linear.in_features if w8a8 else 8,
+                        channel_scale_dtype=torch.bfloat16 if w8a8 else None,
+                        low_memory=w8a8 and len(devices) > 1,
                         enable_minmax_tuning=True,
                     ),
                 )
@@ -100,12 +104,38 @@ def test_grouped_experts_preserve_outputs_gradients_hooks_and_coverage(
                 assert (a.grad is None) == (b.grad is None), name
                 if a.grad is not None:
                     torch.testing.assert_close(b.grad, a.grad, atol=1e-7, rtol=1e-4)
-        if wrapped:
+        if scheme:
             assert grouped[3].gate_proj.num_optimization_rows == 0
             assert (
                 grouped[0].gate_proj.num_optimization_rows
                 == original[0].gate_proj.num_optimization_rows
             )
+    finally:
+        execution.close()
+
+
+def test_grouped_w8a8_replay_quantizes_only_selected_inputs():
+    from flagos_compressor.quantizers.w8a8 import quantized_linear_inputs
+
+    torch.manual_seed(17)
+    original = experts()
+    grouped = copy.deepcopy(original)
+    execution = CalibrationExecution(("cpu:0", "cpu:1"), expert_chunk_size=2)
+    execution.place(grouped, torch.device("cpu"))
+    x = torch.randn(5, 16)
+    routing = torch.tensor([[0, 1], [2, 0], [1, 2], [2, 1], [0, 2]])
+    weights = torch.rand(5, 2)
+    scales = torch.linspace(0.5, 2.0, 16)
+
+    def replay(model):
+        selected = [model[0].gate_proj, model[2].up_proj]
+        with quantized_linear_inputs(selected, scales):
+            return model(x, routing, weights)
+
+    try:
+        expected = replay(original)
+        assert not torch.allclose(expected, original(x, routing, weights))
+        torch.testing.assert_close(replay(grouped), expected, atol=1e-7, rtol=1e-5)
     finally:
         execution.close()
 
