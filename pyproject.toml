@@ -3,6 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
+authors = [{ name = "The FlagOS contributors" }]
 name = "flagos-compressor"
 version = "0.1.0"
 description = "FlagOS-Compressor: model-agnostic checkpoint conversion and INT4/INT8 quantization."
