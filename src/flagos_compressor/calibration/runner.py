@@ -160,6 +160,28 @@ def _require_routed_expert_coverage(
     return set(missing)
 
 
+def _pack_gptq_result(linear, result, policy, *, g_idx=None):
+    device = result.weight.device
+    scales = result.scales.to(device)
+    zeros = (
+        result.zeros.to(device)
+        if result.zeros is not None
+        else torch.full_like(scales, 1 << (policy.num_bits - 1))
+    )
+    if g_idx is None:
+        g_idx = torch.arange(
+            linear.in_features, device=device, dtype=torch.int32
+        ) // int(policy.group_size or -1)
+    return pack_autogptq(
+        result.weight,
+        scales,
+        zeros,
+        g_idx.to(device),
+        bits=policy.num_bits,
+        scale_dtype=linear.weight.dtype,
+    )
+
+
 @torch.no_grad()
 def _pack_awq_result(linear, result, policy):
     if policy.format == "awq":
@@ -177,25 +199,7 @@ def _pack_awq_result(linear, result, policy):
         )
     # The AWQ algorithm is independent of serialization. GPTQ-compatible
     # packing supports both W4 and W8 without inventing an 8-bit AWQ GEMM ABI.
-    zeros = (
-        result.zeros
-        if result.zeros is not None
-        else torch.full_like(result.scales, 1 << (policy.num_bits - 1))
-    )
-    g_idx = torch.arange(
-        linear.in_features, device=result.weight.device, dtype=torch.int32
-    ) // int(policy.group_size)
-    return (
-        pack_autogptq(
-            result.weight.cpu(),
-            result.scales.cpu(),
-            zeros.cpu(),
-            g_idx.cpu(),
-            bits=policy.num_bits,
-            scale_dtype=linear.weight.dtype,
-        ),
-        "gptq",
-    )
+    return _pack_gptq_result(linear, result, policy), "gptq"
 
 
 def _awq_zero_point(policy):
@@ -226,14 +230,7 @@ def _rtn_fallback(linear, policy, name, coverage, *, reason):
             group_size=int(policy.group_size),
             symmetric=policy.gptq.symmetric if policy.method == "gptq" else True,
         )
-        packed = pack_autogptq(
-            result.weight.cpu(),
-            result.scales.cpu(),
-            result.zeros.cpu(),
-            result.g_idx.cpu(),
-            bits=policy.num_bits,
-            scale_dtype=linear.weight.dtype,
-        )
+        packed = _pack_gptq_result(linear, result, policy, g_idx=result.g_idx)
         packing = "gptq"
     linear.weight.copy_(result.weight)
     if hasattr(coverage, "fallbacks"):
@@ -783,19 +780,7 @@ def quantize_layer_autoround(
                 quantized = wrapper.quantized()
                 linear = linears[name]
                 linear.weight.copy_(quantized.weight)
-                g_idx = torch.arange(
-                    linear.in_features,
-                    device=device,
-                    dtype=torch.int32,
-                ) // int(settings[name].group_size or -1)
-                packed = pack_autogptq(
-                    quantized.weight.cpu(),
-                    quantized.scales.cpu(),
-                    quantized.zeros.cpu(),
-                    g_idx.cpu(),
-                    bits=settings[name].num_bits,
-                    scale_dtype=linear.weight.dtype,
-                )
+                packed = _pack_gptq_result(linear, quantized, settings[name])
                 results[f"{layer_name}.{name}"] = NativeQuantizedLayer(
                     "autoround",
                     packed,
